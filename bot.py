@@ -2745,6 +2745,43 @@ def get_configured_channel(guild, channel_id, channel_name):
             partial = candidate
     return exact or partial
 
+def build_member_info_embed(member, title="Información del miembro"):
+    embed = discord.Embed(title=title, color=config.COLOR_EMBED)
+    embed.set_thumbnail(url=member.display_avatar.url)
+    embed.add_field(name="Usuario", value=f"{member.mention}\n`{member}`", inline=True)
+    embed.add_field(name="ID de Discord", value=f"`{member.id}`", inline=True)
+    embed.add_field(name="Cuenta creada", value=discord.utils.format_dt(member.created_at, "F"), inline=False)
+    if member.joined_at is not None:
+        embed.add_field(name="Se unió al servidor", value=discord.utils.format_dt(member.joined_at, "F"), inline=False)
+    embed.add_field(name="Cuenta de bot", value="Sí" if member.bot else "No", inline=True)
+
+    roles = [role.mention for role in member.roles if role != member.guild.default_role]
+    roles_value = ", ".join(roles) if roles else "Sin roles adicionales"
+    if len(roles_value) > 1024:
+        roles_value = roles_value[:1021] + "..."
+    embed.add_field(name="Roles", value=roles_value, inline=False)
+    embed.timestamp = discord.utils.utcnow()
+    return embed
+
+async def send_member_join_log(member):
+    channel = get_configured_channel(
+        member.guild,
+        config.MOD_LOG_CHANNEL_ID,
+        config.MOD_LOG_CHANNEL_NAME,
+    )
+    if channel is None:
+        return
+
+    try:
+        await channel.send(
+            embed=build_member_info_embed(member, "Nuevo miembro"),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+    except discord.Forbidden:
+        logger.warning(f"No tengo permiso para publicar entradas de miembros en #{channel.name}")
+    except discord.HTTPException as error:
+        logger.error(f"No se pudo publicar la entrada de {member} en el registro de miembros: {error}")
+
 def _faq_normalize(text: str) -> str:
     text = (text or "").casefold()
     for src, dst in (("á", "a"), ("é", "e"), ("í", "i"), ("ó", "o"), ("ú", "u"), ("ü", "u"), ("ñ", "n")):
@@ -3362,6 +3399,8 @@ async def on_message(message):
 async def on_member_join(member):
     """Sistema anti-raid y bienvenida - protege contra ataques coordinados"""
     try:
+        await send_member_join_log(member)
+
         # Sistema Anti-Raid - Verificar edad de cuenta
         if config.ANTI_RAID_ENABLED:
             account_age = discord.utils.utcnow() - member.created_at
@@ -3683,6 +3722,16 @@ async def publicar_reglas(interaction: discord.Interaction):
         allowed_mentions=discord.AllowedMentions(everyone=True)
     )
     await interaction.response.send_message("Reglas publicadas correctamente.", ephemeral=True)
+
+@bot.tree.command(name="info_miembro", description="Muestra datos de perfil disponibles de un miembro")
+@app_commands.guild_only()
+@has_co_admin_access()
+@app_commands.describe(usuario="Miembro del servidor que quieres consultar")
+async def info_miembro(interaction: discord.Interaction, usuario: discord.Member):
+    await interaction.response.send_message(
+        embed=build_member_info_embed(usuario),
+        ephemeral=True,
+    )
 
 @bot.tree.command(name="banear", description="Banea permanentemente a un usuario del servidor")
 @has_co_admin_access()

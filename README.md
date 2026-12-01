@@ -41,6 +41,17 @@ protecciones del bot. El bot necesita `Manage Messages`, `Manage Channels`,
 de los miembros a los que moderará. El bot agrega el rol Admin a los tickets
 existentes y nuevos al conectarse.
 
+## Registro de nuevos miembros
+
+Cuando alguien se une, el bot publica en el canal configurado por
+`MOD_LOG_CHANNEL_ID` o `MOD_LOG_CHANNEL_NAME` su usuario, ID, fecha de creación de
+la cuenta, fecha de entrada al servidor, si es un bot y sus roles. Configura ese
+canal para que solo el equipo autorizado pueda verlo. El comando
+`/info_miembro usuario:` permite al dueño o al rol Admin consultar los mismos datos
+de un miembro; la respuesta es privada. Discord no proporciona a los bots las
+direcciones IP, correos electrónicos, ubicación, estado de 2FA ni datos del
+dispositivo de los miembros.
+
 ## Nexus Drop
 
 El comando `/drop` pide premio, descripción, imagen adjunta opcional, duración y
