@@ -1600,7 +1600,7 @@ class GiveawayView(discord.ui.View):
             save_giveaways(giveaways)
             
             embed = interaction.message.embeds[0]
-            embed.description = f"Reacciona con el botón de abajo para participar!\n\n**Premio:** {giveaway['prize']}\n**Ganadores:** {giveaway['winners_count']}\n**Participantes:** {len(giveaway['participants'])}\n**Finaliza:** <t:{int(giveaway['end_time'])}:R>"
+            embed.description = f"Pulsa el botón de abajo para participar.\n\n**Premio:** {giveaway['prize']}\n**Ganadores:** {giveaway['winners_count']}\n**Participantes:** {len(giveaway['participants'])}\n**Finaliza:** <t:{int(giveaway['end_time'])}:R>"
             await interaction.message.edit(embed=embed)
             await interaction.response.send_message("Has salido del sorteo.", ephemeral=True)
         else:
@@ -1608,9 +1608,62 @@ class GiveawayView(discord.ui.View):
             save_giveaways(giveaways)
             
             embed = interaction.message.embeds[0]
-            embed.description = f"Reacciona con el botón de abajo para participar!\n\n**Premio:** {giveaway['prize']}\n**Ganadores:** {giveaway['winners_count']}\n**Participantes:** {len(giveaway['participants'])}\n**Finaliza:** <t:{int(giveaway['end_time'])}:R>"
+            embed.description = f"Pulsa el botón de abajo para participar.\n\n**Premio:** {giveaway['prize']}\n**Ganadores:** {giveaway['winners_count']}\n**Participantes:** {len(giveaway['participants'])}\n**Finaliza:** <t:{int(giveaway['end_time'])}:R>"
             await interaction.message.edit(embed=embed)
             await interaction.response.send_message("¡Te has registrado en el sorteo con éxito!", ephemeral=True)
+
+    @discord.ui.button(
+        label="PARTICIPANTES",
+        style=discord.ButtonStyle.secondary,
+        emoji="👥",
+        custom_id="giveaway_participants",
+    )
+    async def participants(self, interaction: discord.Interaction, button: discord.ui.Button):
+        giveaways = load_giveaways()
+        giveaway = next((g for g in giveaways if g["message_id"] == interaction.message.id), None)
+        if giveaway is None:
+            await interaction.response.send_message(
+                "Este sorteo no existe o no está registrado.",
+                ephemeral=True,
+            )
+            return
+
+        if (
+            interaction.guild is None
+            or (
+                giveaway.get("creator_id") != interaction.user.id
+                and not can_manage_drop(interaction.user)
+            )
+        ):
+            await interaction.response.send_message(
+                "Solo quien creó el sorteo o el Staff autorizado puede ver los participantes.",
+                ephemeral=True,
+            )
+            return
+
+        participant_ids = giveaway.get("participants", [])
+        if not participant_ids:
+            await interaction.response.send_message(
+                "Todavía no hay participantes.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        batches = [
+            participant_ids[index:index + 50]
+            for index in range(0, len(participant_ids), 50)
+        ]
+        for index, batch in enumerate(batches, start=1):
+            participants = "\n".join(f"• <@{user_id}>" for user_id in batch)
+            header = f"👥 **Participantes ({len(participant_ids)})**"
+            if len(batches) > 1:
+                header += f" — página {index}/{len(batches)}"
+            await interaction.followup.send(
+                f"{header}\n{participants}",
+                ephemeral=True,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
 
 async def end_giveaway(message_id: int):
     giveaways = load_giveaways()
@@ -1655,8 +1708,17 @@ async def end_giveaway(message_id: int):
     embed.description = f"**Premio:** {prize}\n**Ganadores:** {winners_mentions}\n**Participantes:** {len(participants)}\n\nEl sorteo ha finalizado."
     embed.color=config.COLOR_EMBED
     await message.edit(embed=embed, view=None)
-    
-    await channel.send(f"Felicidades {winners_mentions}! Has ganado el sorteo por **{prize}**.")
+    ticket_channel = bot.get_channel(config.TICKET_OPEN_CHANNEL_ID)
+    ticket_mention = (
+        ticket_channel.mention
+        if ticket_channel is not None
+        else f"<#{config.TICKET_OPEN_CHANNEL_ID}>"
+    )
+    await channel.send(
+        f"🎉 ¡Felicidades {winners_mentions}! Ganaste **{prize}**. "
+        f"Abre un ticket en {ticket_mention} para reclamar tu premio.",
+        allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
+    )
 
 async def check_giveaways_loop():
     await bot.wait_until_ready()
@@ -6728,9 +6790,16 @@ async def create_drop_command(
 @app_commands.describe(
     duracion="Duración del sorteo (ej. 10s, 5m, 2h, 1d)",
     ganadores="Número de ganadores a elegir",
-    premio="El premio del sorteo"
+    premio="El premio del sorteo",
+    imagen="Foto del premio (opcional)",
 )
-async def sorteo_iniciar_slash(interaction: discord.Interaction, duracion: str, ganadores: int, premio: str):
+async def sorteo_iniciar_slash(
+    interaction: discord.Interaction,
+    duracion: str,
+    ganadores: int,
+    premio: str,
+    imagen: Optional[discord.Attachment] = None,
+):
     await interaction.response.defer(ephemeral=True)
     
     seconds = parse_duration(duracion)
@@ -6741,26 +6810,64 @@ async def sorteo_iniciar_slash(interaction: discord.Interaction, duracion: str, 
     if ganadores <= 0:
         await interaction.followup.send("El número de ganadores debe ser mayor a 0.", ephemeral=True)
         return
+
+    image_bytes = None
+    image_filename = None
+    if imagen is not None:
+        image_extensions = {
+            "image/jpeg": "jpg",
+            "image/jpg": "jpg",
+            "image/png": "png",
+            "image/gif": "gif",
+            "image/webp": "webp",
+        }
+        image_extension = image_extensions.get(imagen.content_type or "")
+        if image_extension is None:
+            await interaction.followup.send(
+                "Adjunta una imagen JPG, PNG, GIF o WEBP.",
+                ephemeral=True,
+            )
+            return
+        image_filename = f"sorteo-premio.{image_extension}"
+        try:
+            image_bytes = await imagen.read()
+        except discord.HTTPException as error:
+            logger.error(f"No pude leer la imagen del sorteo: {error}")
+            await interaction.followup.send(
+                "No pude leer la imagen adjunta. Inténtalo de nuevo.",
+                ephemeral=True,
+            )
+            return
         
     end_timestamp = discord.utils.utcnow().timestamp() + seconds
     
     embed = discord.Embed(
         title="NUEVO SORTEO",
-        description=f"Reacciona con el botón de abajo para participar!\n\n**Premio:** {premio}\n**Ganadores:** {ganadores}\n**Participantes:** 0\n**Finaliza:** <t:{int(end_timestamp)}:R>",
+        description=f"Pulsa el botón de abajo para participar.\n\n**Premio:** {premio}\n**Ganadores:** {ganadores}\n**Participantes:** 0\n**Finaliza:** <t:{int(end_timestamp)}:R>",
         color=config.COLOR_EMBED
     )
+    if image_filename is not None:
+        embed.set_image(url=f"attachment://{image_filename}")
     embed.set_footer(text="NexusStore © Todos los derechos reservados")
     embed.timestamp = discord.utils.utcnow()
     
     view = GiveawayView()
-    
-    message = await interaction.channel.send(embed=embed, view=view)
+
+    if image_bytes is not None and image_filename is not None:
+        message = await interaction.channel.send(
+            embed=embed,
+            view=view,
+            file=discord.File(io.BytesIO(image_bytes), filename=image_filename),
+        )
+    else:
+        message = await interaction.channel.send(embed=embed, view=view)
     
     giveaways = load_giveaways()
     giveaways.append({
         "message_id": message.id,
         "channel_id": interaction.channel.id,
         "guild_id": interaction.guild.id,
+        "creator_id": interaction.user.id,
         "prize": premio,
         "end_time": end_timestamp,
         "winners_count": ganadores,
@@ -6920,8 +7027,17 @@ async def sorteo_reroll_slash(interaction: discord.Interaction, id_mensaje: str)
         embed.description = f"**Premio:** {giveaway['prize']}\n**Ganadores (Reroll):** {winners_mentions}\n**Participantes:** {len(participants)}\n\nEl sorteo ha finalizado."
         embed.color=config.COLOR_EMBED
         await message.edit(embed=embed, view=None)
-        
-        await channel.send(f"[REROLL] Felicidades {winners_mentions}! Has ganado el sorteo por **{giveaway['prize']}**.")
+        ticket_channel = bot.get_channel(config.TICKET_OPEN_CHANNEL_ID)
+        ticket_mention = (
+            ticket_channel.mention
+            if ticket_channel is not None
+            else f"<#{config.TICKET_OPEN_CHANNEL_ID}>"
+        )
+        await channel.send(
+            f"🎉 ¡Felicidades {winners_mentions}! Ganaste **{giveaway['prize']}**. "
+            f"Abre un ticket en {ticket_mention} para reclamar tu premio. (Reroll)",
+            allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
+        )
     except Exception as e:
         logger.error(f"Error realizando reroll: {e}")
         await interaction.followup.send("Ocurrió un error al contactar al canal o mensaje.", ephemeral=True)

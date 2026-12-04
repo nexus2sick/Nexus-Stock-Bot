@@ -75,6 +75,14 @@ Los Drops, participantes y resultados se guardan en la tabla PostgreSQL
 funcionando después de reiniciar el bot. En ejecución local sin base de datos se
 usa `drops.json`.
 
+## Sorteos
+
+`/sorteo_iniciar` acepta una imagen opcional JPG, PNG, GIF o WEBP junto con el
+premio, duración y cantidad de ganadores. El botón `PARTICIPANTES` muestra la
+lista de forma privada al creador o al Staff autorizado. Al terminar el sorteo o
+hacer un reroll, el bot menciona a los ganadores y les indica que abran un ticket
+en el canal configurado por `TICKET_OPEN_CHANNEL_ID` para reclamar el premio.
+
 ## Encuestas Nexus Stock
 
 `/encuesta` abre un formulario para Staff con pregunta, opciones (una por línea,
