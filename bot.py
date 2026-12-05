@@ -2905,17 +2905,17 @@ async def ticket_inactivity_loop():
                     bot.ticket_warning_sent.add(channel.id)
         await asyncio.sleep(600)
 
-async def send_mod_log(guild, user, action, reason, message_content=None):
+async def send_mod_log(guild, user, action, reason, message_content=None, message_label="🚫 Palabras prohibidas"):
     channel = get_configured_channel(guild, config.MOD_LOG_CHANNEL_ID, config.MOD_LOG_CHANNEL_NAME)
     if not channel:
         return
     embed = discord.Embed(title="🛡️・MOD-LOGS", color=config.COLOR_EMBED)
     embed.add_field(name="👤 Usuario", value=user.mention, inline=False)
     if message_content is not None:
-        displayed_content = message_content
-        if len(displayed_content) > 1024:
-            displayed_content = displayed_content[:1021] + "..."
-        embed.add_field(name="🚫 Palabras prohibidas", value=displayed_content, inline=False)
+        for start in range(0, len(message_content), 1024):
+            part = message_content[start:start + 1024]
+            field_name = message_label if start == 0 else f"{message_label} (continuación)"
+            embed.add_field(name=field_name, value=part, inline=False)
     embed.add_field(name="📄 Acción", value=action, inline=True)
     embed.add_field(name="🔎 Motivo", value=reason, inline=True)
     embed.add_field(name="🕐 Hora", value=discord.utils.format_dt(discord.utils.utcnow(), "t"), inline=True)
@@ -3040,7 +3040,14 @@ async def moderate_message(message):
             embed=sanction_embed,
             allowed_mentions=discord.AllowedMentions(users=True)
         )
-        await send_mod_log(message.guild, message.author, action, "Promoción no autorizada")
+        await send_mod_log(
+            message.guild,
+            message.author,
+            action,
+            "Promoción no autorizada",
+            message_content=message.content,
+            message_label="📣 Mensaje de promoción",
+        )
         return True
     return False
 
