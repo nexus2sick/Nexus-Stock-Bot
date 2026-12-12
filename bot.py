@@ -103,7 +103,7 @@ logger = logging.getLogger(__name__)
 
 # Suprimir completamente todos los errores de voz
 logging.getLogger('discord.voice_state').setLevel(logging.CRITICAL + 1)  # Más alto que CRITICAL
-logging.getLogger('discord.gateway').setLevel(logging.CRITICAL + 1)
+logging.getLogger('discord.gateway').setLevel(logging.INFO)
 logging.getLogger('discord.voice_client').setLevel(logging.CRITICAL + 1)
 logging.getLogger('discord.player').setLevel(logging.CRITICAL + 1)
 logging.getLogger('discord.opus').setLevel(logging.CRITICAL + 1)
@@ -244,6 +244,8 @@ class NexusStoreBot(commands.Bot):
         app = web.Application()
 
         async def health_check(request):
+            if not self.is_ready():
+                return web.Response(status=503, text="Discord bot is not connected")
             return web.Response(text="Nexus Store Bot OK")
 
         app.router.add_get("/", health_check)
@@ -2251,12 +2253,19 @@ async def on_ready():
     print(f'Bot conectado como {bot.user}')
     print(f'ID del Bot: {bot.user.id}')
     print('------')
+    # Registrar vistas persistentes antes de hacer llamadas de sincronización.
+    bot.add_view(GiveawayView())
+    bot.add_view(DropView())
+    bot.add_view(TicketDropdownView())
+    bot.add_view(TicketOpenView())
+    bot.add_view(TicketControlView())
+
     await bot.tree.sync()
     print("Comandos slash sincronizados")
     for guild in bot.guilds:
-        bot.tree.clear_commands(guild=guild)
+        bot.tree.copy_global_to(guild=guild)
         await bot.tree.sync(guild=guild)
-        print(f"Comandos duplicados eliminados en: {guild.name}")
+        print(f"Comandos slash sincronizados para: {guild.name}")
         await sync_co_admin_ticket_access(guild)
     
     # Conectar a canal de voz si está configurado
@@ -2270,13 +2279,6 @@ async def on_ready():
     # Iniciar limpieza periódica de sets duplicados
     bot.loop.create_task(cleanup_duplicate_sets())
     
-    # Registrar vista persistente de sorteos
-    bot.add_view(GiveawayView())
-    bot.add_view(DropView())
-    bot.add_view(TicketDropdownView())
-    bot.add_view(TicketOpenView())
-    bot.add_view(TicketControlView())
-
     await restore_active_survey_views()
     survey_task = getattr(bot, "_survey_task", None)
     if survey_task is None or survey_task.done():
@@ -3758,6 +3760,7 @@ async def send_invite_log(member, inviter):
 @has_admin_role()
 async def panel_tickets(interaction: discord.Interaction):
     """Muestra el panel de soporte para abrir tickets"""
+    await interaction.response.defer(ephemeral=True)
     print(f"Ejecutando panel_tickets por: {interaction.user.name}")
     
     # Crear el embed con el color personalizado
@@ -3776,7 +3779,7 @@ async def panel_tickets(interaction: discord.Interaction):
     
     # Enviar el mensaje al canal
     await interaction.channel.send(embed=embed, view=view)
-    await interaction.response.send_message("Panel de tickets enviado correctamente", ephemeral=True)
+    await interaction.followup.send("Panel de tickets enviado correctamente", ephemeral=True)
 
 @bot.tree.command(name="publicar_reglas", description="Publica las reglas oficiales en este canal")
 @has_admin_role()
