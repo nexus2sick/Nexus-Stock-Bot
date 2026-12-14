@@ -126,3 +126,11 @@ persistente para conservar el historial entre despliegues.
 `/ath` permite seleccionar el ATH de NEXUS o NOXY. Los números y nombres se
 configuran por separado en `config.py` mediante `ATH_NEXUS_PHONE`,
 `ATH_NEXUS_NAME`, `ATH_NOXY_PHONE` y `ATH_NOXY_NAME`.
+
+## Publicar cuentas
+
+`/publicar_cuenta` permite al dueño o al rol configurado en `CO_ADMIN_ROLE_NAME`
+publicar una cuenta con título, precio, descripción y hasta cuatro fotos PNG, JPG,
+GIF o WEBP. Los botones de flecha permiten recorrer las fotos y `Comprar cuenta`
+abre un ticket de compra. Los controles del anuncio continúan funcionando después
+de reiniciar el bot.

@@ -2218,6 +2218,79 @@ class TicketOpenView(discord.ui.View):
         super().__init__(timeout=None)
         self.add_item(TicketPanelSelect())
 
+class AccountListingView(discord.ui.View):
+    def __init__(self, page=0, total=1):
+        super().__init__(timeout=None)
+        self.page_button.label = f"{page + 1}/{total}"
+        self.previous_button.disabled = total <= 1
+        self.next_button.disabled = total <= 1
+
+    async def change_photo(self, interaction: discord.Interaction, step: int):
+        photos = [
+            attachment for attachment in interaction.message.attachments
+            if attachment.filename.startswith("account-photo-")
+        ]
+        if not photos:
+            await interaction.response.send_message(
+                "No pude encontrar las fotos de esta publicación.",
+                ephemeral=True,
+            )
+            return
+
+        current_page = 0
+        for row in interaction.message.components:
+            for component in row.children:
+                if component.custom_id == "account_listing_page":
+                    match = re.fullmatch(r"(\d+)/(\d+)", component.label or "")
+                    if match:
+                        current_page = int(match.group(1)) - 1
+                    break
+
+        next_page = (current_page + step) % len(photos)
+        embed = interaction.message.embeds[0].copy()
+        embed.set_image(url=photos[next_page].url)
+        await interaction.response.edit_message(
+            embed=embed,
+            view=AccountListingView(page=next_page, total=len(photos)),
+        )
+
+    @discord.ui.button(
+        label="◀",
+        style=discord.ButtonStyle.secondary,
+        custom_id="account_listing_previous",
+        row=0,
+    )
+    async def previous_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.change_photo(interaction, -1)
+
+    @discord.ui.button(
+        label="1/1",
+        style=discord.ButtonStyle.secondary,
+        custom_id="account_listing_page",
+        disabled=True,
+        row=0,
+    )
+    async def page_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        return
+
+    @discord.ui.button(
+        label="▶",
+        style=discord.ButtonStyle.secondary,
+        custom_id="account_listing_next",
+        row=0,
+    )
+    async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.change_photo(interaction, 1)
+
+    @discord.ui.button(
+        label="🛒 Comprar cuenta",
+        style=discord.ButtonStyle.danger,
+        custom_id="account_listing_purchase",
+        row=1,
+    )
+    async def purchase_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _create_ticket_channel(interaction, "comprar_cuenta")
+
 async def sync_co_admin_ticket_access(guild):
     role = get_co_admin_role(guild)
     category = discord.utils.get(guild.categories, name="TICKETS")
@@ -2259,6 +2332,7 @@ async def on_ready():
     bot.add_view(TicketDropdownView())
     bot.add_view(TicketOpenView())
     bot.add_view(TicketControlView())
+    bot.add_view(AccountListingView())
 
     await bot.tree.sync()
     print("Comandos slash sincronizados")
@@ -3794,6 +3868,108 @@ async def panel_tickets(interaction: discord.Interaction):
     # Enviar el mensaje al canal
     await interaction.channel.send(embed=embed, view=view)
     await interaction.followup.send("Panel de tickets enviado correctamente", ephemeral=True)
+
+@bot.tree.command(name="publicar_cuenta", description="Publica una cuenta disponible para comprar")
+@app_commands.guild_only()
+@has_admin_role()
+@app_commands.describe(
+    titulo="Nombre de la cuenta o producto",
+    precio="Precio, por ejemplo $5 USD",
+    descripcion="Detalles de la cuenta",
+    foto1="Foto principal (obligatoria)",
+    foto2="Foto adicional (opcional)",
+    foto3="Foto adicional (opcional)",
+    foto4="Foto adicional (opcional)",
+)
+async def publicar_cuenta(
+    interaction: discord.Interaction,
+    titulo: str,
+    precio: str,
+    descripcion: str,
+    foto1: discord.Attachment,
+    foto2: Optional[discord.Attachment] = None,
+    foto3: Optional[discord.Attachment] = None,
+    foto4: Optional[discord.Attachment] = None,
+):
+    if not titulo.strip() or len(titulo) > 100:
+        await interaction.response.send_message(
+            "El título debe tener entre 1 y 100 caracteres.",
+            ephemeral=True,
+        )
+        return
+    if not precio.strip() or len(precio) > 100:
+        await interaction.response.send_message(
+            "El precio debe tener entre 1 y 100 caracteres.",
+            ephemeral=True,
+        )
+        return
+    if not descripcion.strip() or len(descripcion) > 1000:
+        await interaction.response.send_message(
+            "La descripción debe tener entre 1 y 1,000 caracteres.",
+            ephemeral=True,
+        )
+        return
+
+    photos = [photo for photo in (foto1, foto2, foto3, foto4) if photo is not None]
+    allowed_extensions = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+    for photo in photos:
+        extension = os.path.splitext(photo.filename)[1].lower()
+        if not (
+            (photo.content_type and photo.content_type.startswith("image/"))
+            or extension in allowed_extensions
+        ):
+            await interaction.response.send_message(
+                f"`{photo.filename}` no parece ser una imagen compatible. Usa PNG, JPG, GIF o WEBP.",
+                ephemeral=True,
+            )
+            return
+
+    await interaction.response.defer(ephemeral=True, thinking=True)
+
+    files = []
+    for index, photo in enumerate(photos, start=1):
+        extension = os.path.splitext(photo.filename)[1].lower()
+        filename = f"account-photo-{index}{extension}"
+        files.append(
+            discord.File(
+                io.BytesIO(await photo.read()),
+                filename=filename,
+            )
+        )
+
+    embed = discord.Embed(
+        title=f"⭐ {titulo.strip()}",
+        description=descripcion.strip(),
+        color=config.COLOR_EMBED,
+    )
+    embed.add_field(name="💰 Precio", value=precio.strip(), inline=True)
+    embed.add_field(
+        name="📦 Método de entrega",
+        value="Se coordina mediante ticket de compra.",
+        inline=True,
+    )
+    embed.set_image(url=f"attachment://{files[0].filename}")
+    embed.set_footer(text="Nexus Stock • Calidad y confianza")
+
+    try:
+        listing = await interaction.channel.send(
+            embed=embed,
+            view=AccountListingView(total=len(photos)),
+            files=files,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+    except discord.HTTPException as error:
+        logger.exception(f"No pude publicar la cuenta '{titulo}': {error}")
+        await interaction.followup.send(
+            "No pude publicar la cuenta. Revisa los permisos del canal y el tamaño de las fotos.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.followup.send(
+        f"✅ Cuenta publicada: {listing.jump_url}",
+        ephemeral=True,
+    )
 
 @bot.tree.command(name="publicar_reglas", description="Publica las reglas oficiales en este canal")
 @has_admin_role()
