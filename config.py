@@ -357,7 +357,8 @@ PROHIBITED_WORDS = [
 	"m4m4b1ch0",
 	"m4m4g",
 	"v3rg4",
-	"p1ng4"
+	"p1ng4",
+	"cñ"
 ]  # Agrega aqui las palabras que quieras bloquear
 PROMOTION_INVITE_PATTERNS = ["discord.gg/", "discord.com/invite/", ".gg/"]
 PROMOTION_DIRECT_PHRASES = ["entra a mi server", "entra a mi servidor", "join my server"]

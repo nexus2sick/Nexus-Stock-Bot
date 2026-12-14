@@ -2940,6 +2940,17 @@ def is_unauthorized_promotion(content: str) -> bool:
 
     return (has_link and link_context) or (has_discord and discord_context) or (has_dm and dm_context)
 
+def find_prohibited_word(content: str):
+    content_without_urls = re.sub(r"(?:https?://|www\.)\S+", " ", content, flags=re.IGNORECASE)
+    content_without_urls = content_without_urls.casefold()
+    return next(
+        (
+            word for word in config.PROHIBITED_WORDS
+            if re.search(rf"(?<!\w){re.escape(word.casefold())}(?!\w)", content_without_urls)
+        ),
+        None,
+    )
+
 async def moderate_message(message):
     if not config.MODERATION_ENABLED or not message.guild:
         return False
@@ -2953,7 +2964,7 @@ async def moderate_message(message):
     ):
         return False
     content = message.content.lower()
-    matched_bad_word = next((word for word in config.PROHIBITED_WORDS if word.lower() in content), None)
+    matched_bad_word = find_prohibited_word(content)
     matched_promotion = is_unauthorized_promotion(content)
     if matched_bad_word:
         try:
@@ -2961,7 +2972,10 @@ async def moderate_message(message):
         except discord.HTTPException:
             pass
         try:
-            await message.author.timeout(timedelta(minutes=config.BAD_WORD_TIMEOUT_MINUTES), reason="Palabra prohibida")
+            await message.author.timeout(
+                timedelta(minutes=config.BAD_WORD_TIMEOUT_MINUTES),
+                reason=f"Palabra prohibida detectada: {matched_bad_word}",
+            )
             action = "TIMEOUT 10 MIN"
         except discord.Forbidden:
             action = "WARN (sin permiso para timeout)"
@@ -2986,11 +3000,11 @@ async def moderate_message(message):
             message.guild,
             message.author,
             action,
-            "Palabra prohibida",
+            f"Palabra prohibida detectada: {matched_bad_word}",
             message_content=message.content,
         )
         return True
-    if matched_promotion:
+    if matched_promotion and not is_co_admin:
         try:
             await message.delete()
         except discord.HTTPException:
