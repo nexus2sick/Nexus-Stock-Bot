@@ -41,6 +41,14 @@ protecciones del bot. El bot necesita `Manage Messages`, `Manage Channels`,
 de los miembros a los que moderará. El bot agrega el rol Admin a los tickets
 existentes y nuevos al conectarse.
 
+## Moderación automática de mensajes
+
+La lista `PROHIBITED_WORDS` de `config.py` incluye insultos y términos explícitos de
+contenido sexual, drogas y prostitución. Las coincidencias no distinguen mayúsculas,
+ignoran las URLs, eliminan el mensaje y aplican un timeout de 10 minutos; no es un
+baneo permanente. La palabra `trans` también está en la lista y se bloquea incluso
+cuando se usa en un contexto neutral.
+
 ## Registro de nuevos miembros
 
 Cuando alguien se une, el bot publica en el canal configurado por
