@@ -2974,8 +2974,15 @@ async def maybe_send_faq(message) -> bool:
             return True
         if cooldown_seconds:
             bot.faq_cooldown[cooldown_key] = now
+        faq_message = topic["message"]
+        if topic["key"] == "stock_disponible":
+            stock_channel = get_configured_channel(message.guild, None, "nexus-stock")
+            if stock_channel is None:
+                logger.warning("No se encontró el canal #nexus-stock para la FAQ de stock.")
+            else:
+                faq_message = faq_message.replace("**#nexus-stock**", stock_channel.mention)
         faq_embed = discord.Embed(
-            description=topic["message"],
+            description=faq_message,
             color=config.COLOR_EMBED
         )
         faq_embed.set_footer(text="Nexus AI Help • NexusStore © Todos los derechos reservados")
