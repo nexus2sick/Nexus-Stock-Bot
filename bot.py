@@ -22,7 +22,7 @@ import io
 from datetime import datetime, timedelta
 import pytz
 import random
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont
 
 def has_admin_role():
     """Permite estos comandos al dueño o al rol coadministrador."""
@@ -2561,258 +2561,46 @@ class TicketOpenView(discord.ui.View):
         super().__init__(timeout=None)
         self.add_item(TicketPanelSelect())
 
-def _wrap_account_text(draw, text, font, max_width):
-    lines = []
-    for paragraph in str(text).splitlines() or [""]:
-        if not paragraph:
-            lines.append("")
-            continue
-        line = ""
-        for word in paragraph.split():
-            chunks = []
-            while draw.textlength(word, font=font) > max_width:
-                split_at = 1
-                while split_at < len(word) and draw.textlength(word[:split_at + 1], font=font) <= max_width:
-                    split_at += 1
-                chunks.append(word[:split_at])
-                word = word[split_at:]
-            chunks.append(word)
-            for chunk in chunks:
-                candidate = f"{line} {chunk}".strip()
-                if line and draw.textlength(candidate, font=font) > max_width:
-                    lines.append(line)
-                    line = chunk
-                else:
-                    line = candidate
-        if line:
-            lines.append(line)
-    return lines or [""]
-
-
-def _draw_account_card(draw, x, y, width, label, value, label_font, value_font):
-    horizontal_padding = 36
-    vertical_padding = 28
-    label_height = 44
-    value_line_height = 56
-    lines = _wrap_account_text(
-        draw,
-        value,
-        value_font,
-        width - horizontal_padding * 2,
-    )
-    height = (
-        vertical_padding * 2
-        + label_height
-        + len(lines) * value_line_height
-    )
-    draw.rounded_rectangle(
-        (x, y, x + width, y + height),
-        radius=14,
-        fill=(15, 15, 19),
-        outline=(195, 22, 36),
-        width=3,
-    )
-    draw.text(
-        (x + horizontal_padding, y + vertical_padding),
-        label.upper(),
-        fill=(232, 40, 54),
-        font=label_font,
-    )
-    value_y = y + vertical_padding + label_height
-    for line in lines:
-        draw.text(
-            (x + horizontal_padding, value_y),
-            line,
-            fill=(245, 245, 248),
-            font=value_font,
-        )
-        value_y += value_line_height
-    return height
-
-
-def build_account_gallery_pages(
-    photo_contents,
-    title,
-    description,
-    price,
-    delivery_method,
-    guarantee,
-    guarantee_duration,
-):
-    images = []
-    for photo_content in photo_contents:
-        with Image.open(io.BytesIO(photo_content)) as source:
-            images.append(ImageOps.exif_transpose(source).convert("RGB"))
-
+def prepare_account_gallery_pages(photo_contents):
     page_images = []
-    width = 2560
-    horizontal_margin = 64
-    content_width = width - horizontal_margin * 2
-    hero_box_height = 1060
-    thumbnail_height = 172
-    title_font = _survey_font(72, bold=True)
-    subtitle_font = _survey_font(40, bold=True)
-    card_label_font = _survey_font(32, bold=True)
-    card_value_font = _survey_font(42)
-    footer_font = _survey_font(32, bold=True)
-
-    for selected_index, selected_image in enumerate(images):
-        hero = ImageOps.contain(
-            selected_image,
-            (content_width - 40, hero_box_height - 40),
-            method=Image.Resampling.LANCZOS,
-        )
-        canvas = Image.new("RGB", (width, 3200), (9, 9, 13))
-        draw = ImageDraw.Draw(canvas)
-
-        brand = "NEXUS STOCK"
-        brand_width = draw.textlength(brand, font=title_font)
-        draw.text(
-            ((width - brand_width) / 2, 28),
-            brand,
-            fill=(245, 245, 248),
-            font=title_font,
-        )
-        subtitle = "¡NUEVA CUENTA DISPONIBLE!"
-        subtitle_width = draw.textlength(subtitle, font=subtitle_font)
-        draw.text(
-            ((width - subtitle_width) / 2, 116),
-            subtitle,
-            fill=(235, 38, 50),
-            font=subtitle_font,
-        )
-
-        title_y = 182
-        title_height = _draw_account_card(
-            draw,
-            horizontal_margin,
-            title_y,
-            content_width,
-            "Título de la cuenta",
-            title,
-            card_label_font,
-            card_value_font,
-        )
-        body_y = title_y + title_height + 32
-
-        hero_x = horizontal_margin
-        draw.rounded_rectangle(
-            (
-                hero_x,
-                body_y,
-                hero_x + content_width,
-                body_y + hero_box_height,
-            ),
-            radius=20,
-            fill=(10, 10, 14),
-            outline=(220, 20, 38),
-            width=6,
-        )
-        hero_x_centered = hero_x + (content_width - hero.width) // 2
-        hero_y_centered = body_y + (hero_box_height - hero.height) // 2
-        canvas.paste(hero, (hero_x_centered, hero_y_centered))
-
-        thumbnail_gap = 20
-        thumbnail_width = (
-            content_width - thumbnail_gap * (len(images) - 1)
-        ) // len(images)
-        thumbnails_y = body_y + hero_box_height + 28
-        for thumbnail_index, thumbnail_image in enumerate(images):
-            thumbnail_x = hero_x + thumbnail_index * (thumbnail_width + thumbnail_gap)
-            draw.rounded_rectangle(
-                (
-                    thumbnail_x,
-                    thumbnails_y,
-                    thumbnail_x + thumbnail_width,
-                    thumbnails_y + thumbnail_height,
-                ),
-                radius=16,
-                fill=(10, 10, 13),
-                outline=(235, 28, 42) if thumbnail_index == selected_index else (80, 80, 88),
-                width=6 if thumbnail_index == selected_index else 3,
-            )
-            thumbnail = ImageOps.contain(
-                thumbnail_image,
-                (thumbnail_width - 28, thumbnail_height - 28),
-                method=Image.Resampling.LANCZOS,
-            )
-            thumbnail_x_centered = thumbnail_x + (thumbnail_width - thumbnail.width) // 2
-            thumbnail_y_centered = thumbnails_y + (thumbnail_height - thumbnail.height) // 2
-            canvas.paste(thumbnail, (thumbnail_x_centered, thumbnail_y_centered))
-
-        description_y = thumbnails_y + thumbnail_height + 32
-        description_height = _draw_account_card(
-            draw,
-            horizontal_margin,
-            description_y,
-            content_width,
-            "Descripción",
-            description,
-            card_label_font,
-            card_value_font,
-        )
-        account_details = [
-            ("Precio", price),
-            ("Método de entrega", delivery_method),
-            (
-                "Garantía",
-                f"Duración: {guarantee_duration}" if guarantee else "No",
-            ),
-        ]
-        detail_gap = 24
-        detail_width = (content_width - detail_gap * (len(account_details) - 1)) // len(account_details)
-        details_y = description_y + description_height + 24
-        detail_heights = []
-        for detail_index, (label, value) in enumerate(account_details):
-            detail_x = horizontal_margin + detail_index * (detail_width + detail_gap)
-            detail_heights.append(_draw_account_card(
-                draw,
-                detail_x,
-                details_y,
-                detail_width,
-                label,
-                value,
-                card_label_font,
-                card_value_font,
-            ))
-
-        footer_text = "NEXUS STOCK • CALIDAD Y CONFIANZA"
-        footer_width = draw.textlength(footer_text, font=footer_font)
-        content_bottom = details_y + max(detail_heights)
-        footer_y = content_bottom + 48
-        draw.line(
-            (horizontal_margin, footer_y, (width - footer_width) / 2 - 20, footer_y),
-            fill=(205, 24, 38),
-            width=3,
-        )
-        draw.line(
-            ((width + footer_width) / 2 + 20, footer_y, width - horizontal_margin, footer_y),
-            fill=(205, 24, 38),
-            width=3,
-        )
-        draw.text(
-            ((width - footer_width) / 2, footer_y - 12),
-            footer_text,
-            fill=(235, 235, 239),
-            font=footer_font,
-        )
-        height = footer_y + 64
-
-        draw.rectangle(
-            (10, 10, width - 11, height - 11),
-            outline=(190, 18, 30),
-            width=4,
-        )
-        output = io.BytesIO()
-        canvas.crop((0, 0, width, height)).save(
-            output,
-            format="JPEG",
-            quality=88,
-            optimize=True,
-        )
-        page_images.append(output.getvalue())
-
+    for photo_content in photo_contents:
+        with Image.open(io.BytesIO(photo_content)) as image:
+            image.load()
+        page_images.append(bytes(photo_content))
     return page_images
+
+
+def account_page_filename(page_index, image_data):
+    with Image.open(io.BytesIO(image_data)) as image:
+        extension = {
+            "JPEG": ".jpg",
+            "PNG": ".png",
+            "GIF": ".gif",
+            "WEBP": ".webp",
+            "BMP": ".bmp",
+            "TIFF": ".tiff",
+        }.get(image.format)
+    if extension is None:
+        raise ValueError("Formato de imagen no compatible con la galería.")
+    return f"account-page-{page_index + 1}{extension}"
+
+
+def build_account_listing_embed(title, description, price, delivery_method, guarantee, guarantee_duration):
+    embed = discord.Embed(
+        title="📢 ¡NUEVA CUENTA DISPONIBLE!",
+        description=f"**{title}**\n{description}",
+        color=discord.Color.from_rgb(190, 18, 30),
+    )
+    embed.set_author(name="NEXUS STOCK")
+    embed.add_field(name="💰 Precio", value=price, inline=True)
+    embed.add_field(name="📦 Método de entrega", value=delivery_method, inline=True)
+    embed.add_field(
+        name="🛡️ Garantía",
+        value=f"Duración: {guarantee_duration}" if guarantee else "No",
+        inline=True,
+    )
+    embed.set_footer(text="NEXUS STOCK • CALIDAD Y CONFIANZA")
+    return embed
 
 
 class AccountListingView(discord.ui.View):
@@ -2846,10 +2634,9 @@ class AccountListingView(discord.ui.View):
 
         if page_images:
             next_page = (current_page + step) % len(page_images)
-            image_extension = os.path.splitext(photos[next_page].filename)[1] or ".jpg"
-            filename = f"account-page-{next_page + 1}{image_extension}"
+            filename = account_page_filename(next_page, page_images[next_page])
             embed = interaction.message.embeds[0].copy()
-            embed.set_image(url=f"attachment://{filename}")
+            embed.set_image(url=None)
             await interaction.response.edit_message(
                 embed=embed,
                 attachments=[
@@ -2889,7 +2676,7 @@ class AccountListingView(discord.ui.View):
 
         filename = f"account-page-{next_page + 1}.jpg"
         embed = interaction.message.embeds[0].copy()
-        embed.set_image(url=f"attachment://{filename}")
+        embed.set_image(url=None)
         await interaction.response.edit_message(
             embed=embed,
             attachments=[
@@ -2998,12 +2785,13 @@ class AccountPublishPreviewView(discord.ui.View):
     @discord.ui.button(label="Publicar en el canal", style=discord.ButtonStyle.danger, row=0)
     async def publish_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer(ephemeral=True, thinking=True)
+        filename = account_page_filename(0, self.page_images[0])
         first_page_file = discord.File(
             io.BytesIO(self.page_images[0]),
-            filename="account-page-1.jpg",
+            filename=filename,
         )
         listing_embed = self.embed.copy()
-        listing_embed.set_image(url="attachment://account-page-1.jpg")
+        listing_embed.set_image(url=None)
         try:
             listing = await self.target_channel.send(
                 embed=listing_embed,
@@ -4672,14 +4460,8 @@ async def send_account_publish_preview(
     try:
         photo_contents = [await photo.read() for photo in photos]
         page_images = await asyncio.to_thread(
-            build_account_gallery_pages,
+            prepare_account_gallery_pages,
             photo_contents,
-            title,
-            description,
-            price,
-            delivery_method,
-            guarantee,
-            guarantee_duration,
         )
     except (discord.HTTPException, OSError, ValueError, Image.DecompressionBombError) as error:
         logger.exception(f"No pude preparar las imágenes de la cuenta '{title}': {error}")
@@ -4689,8 +4471,14 @@ async def send_account_publish_preview(
         )
         return
 
-    embed = discord.Embed(color=config.COLOR_EMBED)
-    embed.set_image(url="attachment://account-page-1.jpg")
+    embed = build_account_listing_embed(
+        title,
+        description,
+        price,
+        delivery_method,
+        guarantee,
+        guarantee_duration,
+    )
     listing_data = {
         "guild_id": guild_id,
         "channel_id": target_channel.id,
@@ -4719,7 +4507,7 @@ async def send_account_publish_preview(
         ),
         file=discord.File(
             io.BytesIO(page_images[0]),
-            filename="account-page-1.jpg",
+            filename=account_page_filename(0, page_images[0]),
         ),
         ephemeral=True,
     )
