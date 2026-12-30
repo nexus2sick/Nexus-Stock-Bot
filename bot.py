@@ -235,12 +235,7 @@ class NexusStoreBot(commands.Bot):
         logger.info(f"- {len(self.ip_logger_links)} dominios de IP logger")
         logger.info(f"- {len(self.invite_spam_domains)} dominios de spam de invitaciones")
 
-    async def setup_hook(self):
-        await initialize_reputation_store()
-        await initialize_drop_store()
-        await initialize_owner_mention_store()
-        await initialize_survey_store()
-
+    async def start_health_server(self):
         app = web.Application()
 
         async def health_check(request):
@@ -258,6 +253,32 @@ class NexusStoreBot(commands.Bot):
         )
         await site.start()
         logger.info("Servidor de salud HTTP iniciado")
+
+    async def login(self, token: str) -> None:
+        retry_delay = 60
+        while True:
+            try:
+                await super().login(token)
+                return
+            except discord.HTTPException as error:
+                if error.status != 429:
+                    raise
+
+                await self.http.close()
+                logger.warning(
+                    "Discord limitó temporalmente el inicio de sesión (HTTP 429); "
+                    "se volverá a intentar en %s segundos.",
+                    retry_delay,
+                )
+                await asyncio.sleep(retry_delay)
+                self.http.connector = aiohttp.TCPConnector(limit=0)
+                retry_delay = min(retry_delay * 2, 1800)
+
+    async def setup_hook(self):
+        await initialize_reputation_store()
+        await initialize_drop_store()
+        await initialize_owner_mention_store()
+        await initialize_survey_store()
     
     async def on_ready(self):
         logger.info(f'Bot conectado como {self.user}')
@@ -7247,4 +7268,9 @@ async def sorteo_reroll_slash(interaction: discord.Interaction, id_mensaje: str)
 
 
 if __name__ == "__main__":
-    bot.run(config.BOT_TOKEN)
+    async def main():
+        async with bot:
+            await bot.start_health_server()
+            await bot.start(config.BOT_TOKEN)
+
+    asyncio.run(main())
