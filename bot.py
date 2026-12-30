@@ -1317,13 +1317,35 @@ def _ensure_account_listings_sqlite(connection):
             price TEXT NOT NULL,
             delivery_method TEXT NOT NULL,
             guarantee INTEGER NOT NULL,
+            guarantee_duration TEXT NOT NULL DEFAULT '',
             characteristics TEXT NOT NULL
         )
         """
     )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS nexus_account_listing_pages (
+            message_id INTEGER NOT NULL,
+            page_index INTEGER NOT NULL,
+            image_data BLOB NOT NULL,
+            PRIMARY KEY (message_id, page_index)
+        )
+        """
+    )
+    listing_columns = {
+        row[1]
+        for row in connection.execute("PRAGMA table_info(nexus_account_listings)")
+    }
+    if "guarantee_duration" not in listing_columns:
+        connection.execute(
+            """
+            ALTER TABLE nexus_account_listings
+            ADD COLUMN guarantee_duration TEXT NOT NULL DEFAULT ''
+            """
+        )
 
 
-def _save_account_listing_sqlite(record):
+def _save_account_listing_sqlite(record, page_images):
     directory = os.path.dirname(os.path.abspath(ACCOUNT_LISTINGS_DB_PATH))
     os.makedirs(directory, exist_ok=True)
     with sqlite3.connect(ACCOUNT_LISTINGS_DB_PATH, timeout=15) as connection:
@@ -1332,9 +1354,10 @@ def _save_account_listing_sqlite(record):
             """
             INSERT INTO nexus_account_listings (
                 message_id, guild_id, channel_id, publisher_id, title,
-                description, price, delivery_method, guarantee, characteristics
+                description, price, delivery_method, guarantee,
+                guarantee_duration, characteristics
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(message_id) DO UPDATE SET
                 guild_id = excluded.guild_id,
                 channel_id = excluded.channel_id,
@@ -1344,6 +1367,7 @@ def _save_account_listing_sqlite(record):
                 price = excluded.price,
                 delivery_method = excluded.delivery_method,
                 guarantee = excluded.guarantee,
+                guarantee_duration = excluded.guarantee_duration,
                 characteristics = excluded.characteristics
             """,
             (
@@ -1356,7 +1380,22 @@ def _save_account_listing_sqlite(record):
                 record["price"],
                 record["delivery_method"],
                 record["guarantee"],
+                record["guarantee_duration"],
                 record["characteristics"],
+            ),
+        )
+        connection.execute(
+            "DELETE FROM nexus_account_listing_pages WHERE message_id = ?",
+            (record["message_id"],),
+        )
+        connection.executemany(
+            """
+            INSERT INTO nexus_account_listing_pages (message_id, page_index, image_data)
+            VALUES (?, ?, ?)
+            """,
+            (
+                (record["message_id"], page_index, page_image)
+                for page_index, page_image in enumerate(page_images)
             ),
         )
 
@@ -1374,42 +1413,81 @@ def _load_account_listing_sqlite(message_id):
     return dict(row) if row is not None else None
 
 
-async def save_account_listing(record):
+def _load_account_listing_pages_sqlite(message_id):
+    directory = os.path.dirname(os.path.abspath(ACCOUNT_LISTINGS_DB_PATH))
+    os.makedirs(directory, exist_ok=True)
+    with sqlite3.connect(ACCOUNT_LISTINGS_DB_PATH, timeout=15) as connection:
+        _ensure_account_listings_sqlite(connection)
+        rows = connection.execute(
+            """
+            SELECT image_data
+            FROM nexus_account_listing_pages
+            WHERE message_id = ?
+            ORDER BY page_index
+            """,
+            (message_id,),
+        ).fetchall()
+    return [bytes(row[0]) for row in rows]
+
+
+async def save_account_listing(record, page_images):
+    page_images = [bytes(page_image) for page_image in page_images]
+    if not page_images:
+        raise ValueError("Una publicación de cuenta requiere al menos una imagen.")
+
     try:
         if reputation_pool is None:
-            await asyncio.to_thread(_save_account_listing_sqlite, record)
+            await asyncio.to_thread(_save_account_listing_sqlite, record, page_images)
             return
 
         async with reputation_pool.acquire() as connection:
-            await connection.execute(
-                """
-                INSERT INTO nexus_account_listings (
-                    message_id, guild_id, channel_id, publisher_id, title,
-                    description, price, delivery_method, guarantee, characteristics
+            async with connection.transaction():
+                await connection.execute(
+                    """
+                    INSERT INTO nexus_account_listings (
+                        message_id, guild_id, channel_id, publisher_id, title,
+                        description, price, delivery_method, guarantee,
+                        guarantee_duration, characteristics
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                    ON CONFLICT (message_id) DO UPDATE SET
+                        guild_id = EXCLUDED.guild_id,
+                        channel_id = EXCLUDED.channel_id,
+                        publisher_id = EXCLUDED.publisher_id,
+                        title = EXCLUDED.title,
+                        description = EXCLUDED.description,
+                        price = EXCLUDED.price,
+                        delivery_method = EXCLUDED.delivery_method,
+                        guarantee = EXCLUDED.guarantee,
+                        guarantee_duration = EXCLUDED.guarantee_duration,
+                        characteristics = EXCLUDED.characteristics
+                    """,
+                    record["message_id"],
+                    record["guild_id"],
+                    record["channel_id"],
+                    record["publisher_id"],
+                    record["title"],
+                    record["description"],
+                    record["price"],
+                    record["delivery_method"],
+                    record["guarantee"],
+                    record["guarantee_duration"],
+                    record["characteristics"],
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-                ON CONFLICT (message_id) DO UPDATE SET
-                    guild_id = EXCLUDED.guild_id,
-                    channel_id = EXCLUDED.channel_id,
-                    publisher_id = EXCLUDED.publisher_id,
-                    title = EXCLUDED.title,
-                    description = EXCLUDED.description,
-                    price = EXCLUDED.price,
-                    delivery_method = EXCLUDED.delivery_method,
-                    guarantee = EXCLUDED.guarantee,
-                    characteristics = EXCLUDED.characteristics
-                """,
-                record["message_id"],
-                record["guild_id"],
-                record["channel_id"],
-                record["publisher_id"],
-                record["title"],
-                record["description"],
-                record["price"],
-                record["delivery_method"],
-                record["guarantee"],
-                record["characteristics"],
-            )
+                await connection.execute(
+                    "DELETE FROM nexus_account_listing_pages WHERE message_id = $1",
+                    record["message_id"],
+                )
+                await connection.executemany(
+                    """
+                    INSERT INTO nexus_account_listing_pages (message_id, page_index, image_data)
+                    VALUES ($1, $2, $3)
+                    """,
+                    [
+                        (record["message_id"], page_index, page_image)
+                        for page_index, page_image in enumerate(page_images)
+                    ],
+                )
     except (asyncpg.PostgresError, asyncpg.InterfaceError, sqlite3.Error, OSError, TimeoutError) as error:
         raise AccountListingPersistenceError(
             f"No se pudo guardar la publicación {record['message_id']}."
@@ -1425,7 +1503,8 @@ async def load_account_listing(message_id):
             row = await connection.fetchrow(
                 """
                 SELECT message_id, guild_id, channel_id, publisher_id, title,
-                       description, price, delivery_method, guarantee, characteristics
+                       description, price, delivery_method, guarantee,
+                       guarantee_duration, characteristics
                 FROM nexus_account_listings
                 WHERE message_id = $1
                 """,
@@ -1435,6 +1514,28 @@ async def load_account_listing(message_id):
     except (asyncpg.PostgresError, asyncpg.InterfaceError, sqlite3.Error, OSError, TimeoutError) as error:
         raise AccountListingPersistenceError(
             f"No se pudo cargar la publicación {message_id}."
+        ) from error
+
+
+async def load_account_listing_pages(message_id):
+    try:
+        if reputation_pool is None:
+            return await asyncio.to_thread(_load_account_listing_pages_sqlite, message_id)
+
+        async with reputation_pool.acquire() as connection:
+            rows = await connection.fetch(
+                """
+                SELECT image_data
+                FROM nexus_account_listing_pages
+                WHERE message_id = $1
+                ORDER BY page_index
+                """,
+                message_id,
+            )
+        return [bytes(row["image_data"]) for row in rows]
+    except (asyncpg.PostgresError, asyncpg.InterfaceError, sqlite3.Error, OSError, TimeoutError) as error:
+        raise AccountListingPersistenceError(
+            f"No se pudieron cargar las imágenes de la publicación {message_id}."
         ) from error
 
 def _read_reputation_file():
@@ -1505,7 +1606,25 @@ async def initialize_reputation_store():
                 price TEXT NOT NULL,
                 delivery_method TEXT NOT NULL,
                 guarantee BOOLEAN NOT NULL,
+                guarantee_duration TEXT NOT NULL DEFAULT '',
                 characteristics TEXT NOT NULL
+            )
+            """
+        )
+        await connection.execute(
+            """
+            ALTER TABLE nexus_account_listings
+            ADD COLUMN IF NOT EXISTS guarantee_duration TEXT NOT NULL DEFAULT ''
+            """
+        )
+        await connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS nexus_account_listing_pages (
+                message_id BIGINT NOT NULL
+                    REFERENCES nexus_account_listings(message_id) ON DELETE CASCADE,
+                page_index INTEGER NOT NULL,
+                image_data BYTEA NOT NULL,
+                PRIMARY KEY (message_id, page_index)
             )
             """
         )
@@ -2471,10 +2590,10 @@ def _wrap_account_text(draw, text, font, max_width):
 
 
 def _draw_account_card(draw, x, y, width, label, value, label_font, value_font):
-    horizontal_padding = 20
-    vertical_padding = 16
-    label_height = 25
-    value_line_height = 30
+    horizontal_padding = 36
+    vertical_padding = 28
+    label_height = 44
+    value_line_height = 56
     lines = _wrap_account_text(
         draw,
         value,
@@ -2518,6 +2637,7 @@ def build_account_gallery_pages(
     price,
     delivery_method,
     guarantee,
+    guarantee_duration,
 ):
     images = []
     for photo_content in photo_contents:
@@ -2525,160 +2645,141 @@ def build_account_gallery_pages(
             images.append(ImageOps.exif_transpose(source).convert("RGB"))
 
     page_images = []
-    horizontal_margin = 36
-    max_content_width = 1208
-    max_image_height = 820
-    title_font = _survey_font(42, bold=True)
-    subtitle_font = _survey_font(22, bold=True)
-    card_label_font = _survey_font(18, bold=True)
-    card_value_font = _survey_font(22)
-    footer_font = _survey_font(18, bold=True)
+    width = 2560
+    horizontal_margin = 64
+    content_width = width - horizontal_margin * 2
+    hero_box_height = 1060
+    thumbnail_height = 172
+    title_font = _survey_font(72, bold=True)
+    subtitle_font = _survey_font(40, bold=True)
+    card_label_font = _survey_font(32, bold=True)
+    card_value_font = _survey_font(42)
+    footer_font = _survey_font(32, bold=True)
 
     for selected_index, selected_image in enumerate(images):
         hero = ImageOps.contain(
             selected_image,
-            (max_content_width, max_image_height),
+            (content_width - 40, hero_box_height - 40),
             method=Image.Resampling.LANCZOS,
         )
-        width = max(640, hero.width + horizontal_margin * 2)
-        content_width = width - horizontal_margin * 2
-        height = 28
-        canvas = Image.new(
-            "RGB",
-            (width, hero.height + 2400),
-            (9, 9, 13),
-        )
+        canvas = Image.new("RGB", (width, 3200), (9, 9, 13))
         draw = ImageDraw.Draw(canvas)
 
         brand = "NEXUS STOCK"
         brand_width = draw.textlength(brand, font=title_font)
         draw.text(
-            ((width - brand_width) / 2, height),
+            ((width - brand_width) / 2, 28),
             brand,
             fill=(245, 245, 248),
             font=title_font,
         )
-        height += 54
         subtitle = "¡NUEVA CUENTA DISPONIBLE!"
         subtitle_width = draw.textlength(subtitle, font=subtitle_font)
         draw.text(
-            ((width - subtitle_width) / 2, height),
+            ((width - subtitle_width) / 2, 116),
             subtitle,
             fill=(235, 38, 50),
             font=subtitle_font,
         )
-        height += 42
 
-        card_width = content_width
-        height += _draw_account_card(
+        title_y = 182
+        title_height = _draw_account_card(
             draw,
             horizontal_margin,
-            height,
-            card_width,
+            title_y,
+            content_width,
             "Título de la cuenta",
             title,
             card_label_font,
             card_value_font,
-        ) + 12
-        height += _draw_account_card(
+        )
+        body_y = title_y + title_height + 32
+
+        hero_x = horizontal_margin
+        draw.rounded_rectangle(
+            (
+                hero_x,
+                body_y,
+                hero_x + content_width,
+                body_y + hero_box_height,
+            ),
+            radius=20,
+            fill=(10, 10, 14),
+            outline=(220, 20, 38),
+            width=6,
+        )
+        hero_x_centered = hero_x + (content_width - hero.width) // 2
+        hero_y_centered = body_y + (hero_box_height - hero.height) // 2
+        canvas.paste(hero, (hero_x_centered, hero_y_centered))
+
+        thumbnail_gap = 20
+        thumbnail_width = (
+            content_width - thumbnail_gap * (len(images) - 1)
+        ) // len(images)
+        thumbnails_y = body_y + hero_box_height + 28
+        for thumbnail_index, thumbnail_image in enumerate(images):
+            thumbnail_x = hero_x + thumbnail_index * (thumbnail_width + thumbnail_gap)
+            draw.rounded_rectangle(
+                (
+                    thumbnail_x,
+                    thumbnails_y,
+                    thumbnail_x + thumbnail_width,
+                    thumbnails_y + thumbnail_height,
+                ),
+                radius=16,
+                fill=(10, 10, 13),
+                outline=(235, 28, 42) if thumbnail_index == selected_index else (80, 80, 88),
+                width=6 if thumbnail_index == selected_index else 3,
+            )
+            thumbnail = ImageOps.contain(
+                thumbnail_image,
+                (thumbnail_width - 28, thumbnail_height - 28),
+                method=Image.Resampling.LANCZOS,
+            )
+            thumbnail_x_centered = thumbnail_x + (thumbnail_width - thumbnail.width) // 2
+            thumbnail_y_centered = thumbnails_y + (thumbnail_height - thumbnail.height) // 2
+            canvas.paste(thumbnail, (thumbnail_x_centered, thumbnail_y_centered))
+
+        description_y = thumbnails_y + thumbnail_height + 32
+        description_height = _draw_account_card(
             draw,
             horizontal_margin,
-            height,
-            card_width,
+            description_y,
+            content_width,
             "Descripción",
             description,
             card_label_font,
             card_value_font,
-        ) + 16
-
-        hero_x = (width - hero.width) // 2
-        hero_y = height + 12
-        canvas.paste(hero, (hero_x, hero_y))
-        draw.rectangle(
-            (
-                hero_x - 5,
-                hero_y - 5,
-                hero_x + hero.width + 4,
-                hero_y + hero.height + 4,
-            ),
-            outline=(220, 20, 38),
-            width=5,
         )
-        height = hero_y + hero.height + 26
-
-        thumbnail_gap = 12
-        thumbnail_height = 104
-        thumbnail_width = min(
-            294,
-            (content_width - thumbnail_gap * (len(images) - 1)) // len(images),
-        )
-        thumbnails_width = len(images) * thumbnail_width + (len(images) - 1) * thumbnail_gap
-        thumbnail_start_x = (width - thumbnails_width) // 2
-        for thumbnail_index, thumbnail_image in enumerate(images):
-            thumbnail_x = thumbnail_start_x + thumbnail_index * (thumbnail_width + thumbnail_gap)
-            draw.rounded_rectangle(
-                (
-                    thumbnail_x,
-                    height,
-                    thumbnail_x + thumbnail_width,
-                    height + thumbnail_height,
-                ),
-                radius=12,
-                fill=(10, 10, 13),
-                outline=(235, 28, 42) if thumbnail_index == selected_index else (80, 80, 88),
-                width=4 if thumbnail_index == selected_index else 2,
-            )
-            thumbnail = ImageOps.contain(
-                thumbnail_image,
-                (thumbnail_width - 16, thumbnail_height - 16),
-                method=Image.Resampling.LANCZOS,
-            )
-            thumbnail_x_centered = thumbnail_x + (thumbnail_width - thumbnail.width) // 2
-            thumbnail_y_centered = height + (thumbnail_height - thumbnail.height) // 2
-            canvas.paste(thumbnail, (thumbnail_x_centered, thumbnail_y_centered))
-        height += thumbnail_height + 24
-
-        card_gap = 14
-        card_columns = 3 if content_width >= 780 else 1
-        column_width = (content_width - card_gap * (card_columns - 1)) // card_columns
         account_details = [
             ("Precio", price),
             ("Método de entrega", delivery_method),
-            ("Garantía", "Sí" if guarantee else "No"),
+            (
+                "Garantía",
+                f"Duración: {guarantee_duration}" if guarantee else "No",
+            ),
         ]
-        if card_columns == 3:
-            detail_heights = []
-            for column_index, (label, value) in enumerate(account_details):
-                detail_x = horizontal_margin + column_index * (column_width + card_gap)
-                detail_heights.append(
-                    _draw_account_card(
-                        draw,
-                        detail_x,
-                        height,
-                        column_width,
-                        label,
-                        value,
-                        card_label_font,
-                        card_value_font,
-                    )
-                )
-            height += max(detail_heights) + 14
-        else:
-            for label, value in account_details:
-                height += _draw_account_card(
-                    draw,
-                    horizontal_margin,
-                    height,
-                    card_width,
-                    label,
-                    value,
-                    card_label_font,
-                    card_value_font,
-                ) + 14
+        detail_gap = 24
+        detail_width = (content_width - detail_gap * (len(account_details) - 1)) // len(account_details)
+        details_y = description_y + description_height + 24
+        detail_heights = []
+        for detail_index, (label, value) in enumerate(account_details):
+            detail_x = horizontal_margin + detail_index * (detail_width + detail_gap)
+            detail_heights.append(_draw_account_card(
+                draw,
+                detail_x,
+                details_y,
+                detail_width,
+                label,
+                value,
+                card_label_font,
+                card_value_font,
+            ))
 
         footer_text = "NEXUS STOCK • CALIDAD Y CONFIANZA"
         footer_width = draw.textlength(footer_text, font=footer_font)
-        footer_y = height + 12
+        content_bottom = details_y + max(detail_heights)
+        footer_y = content_bottom + 48
         draw.line(
             (horizontal_margin, footer_y, (width - footer_width) / 2 - 20, footer_y),
             fill=(205, 24, 38),
@@ -2695,18 +2796,20 @@ def build_account_gallery_pages(
             fill=(235, 235, 239),
             font=footer_font,
         )
-        height = footer_y + 34
+        height = footer_y + 64
 
-        completed_canvas = Image.new("RGB", (width, height), (9, 9, 13))
-        completed_canvas.paste(canvas, (0, 0))
-        completed_draw = ImageDraw.Draw(completed_canvas)
-        completed_draw.rectangle(
+        draw.rectangle(
             (10, 10, width - 11, height - 11),
             outline=(190, 18, 30),
             width=4,
         )
         output = io.BytesIO()
-        completed_canvas.save(output, format="JPEG", quality=88, optimize=True)
+        canvas.crop((0, 0, width, height)).save(
+            output,
+            format="JPEG",
+            quality=88,
+            optimize=True,
+        )
         page_images.append(output.getvalue())
 
     return page_images
@@ -2720,6 +2823,45 @@ class AccountListingView(discord.ui.View):
         self.next_button.disabled = total <= 1
 
     async def change_photo(self, interaction: discord.Interaction, step: int):
+        current_page = 0
+        for row in interaction.message.components:
+            for component in row.children:
+                if component.custom_id == "account_listing_page":
+                    match = re.fullmatch(r"(\d+)\s*/\s*(\d+)", component.label or "")
+                    if match:
+                        current_page = int(match.group(1)) - 1
+                    break
+
+        try:
+            page_images = await load_account_listing_pages(interaction.message.id)
+        except AccountListingPersistenceError as error:
+            logger.exception(
+                f"No pude cargar la galería de la cuenta {interaction.message.id}: {error}"
+            )
+            await interaction.response.send_message(
+                "No pude cargar las imágenes de esta publicación. Avísale al staff.",
+                ephemeral=True,
+            )
+            return
+
+        if page_images:
+            next_page = (current_page + step) % len(page_images)
+            image_extension = os.path.splitext(photos[next_page].filename)[1] or ".jpg"
+            filename = f"account-page-{next_page + 1}{image_extension}"
+            embed = interaction.message.embeds[0].copy()
+            embed.set_image(url=f"attachment://{filename}")
+            await interaction.response.edit_message(
+                embed=embed,
+                attachments=[
+                    discord.File(
+                        io.BytesIO(page_images[next_page]),
+                        filename=filename,
+                    )
+                ],
+                view=AccountListingView(page=next_page, total=len(page_images)),
+            )
+            return
+
         photos = [
             attachment for attachment in interaction.message.attachments
             if attachment.filename.startswith(("account-page-", "account-photo-"))
@@ -2731,20 +2873,31 @@ class AccountListingView(discord.ui.View):
             )
             return
 
-        current_page = 0
-        for row in interaction.message.components:
-            for component in row.children:
-                if component.custom_id == "account_listing_page":
-                    match = re.fullmatch(r"(\d+)\s*/\s*(\d+)", component.label or "")
-                    if match:
-                        current_page = int(match.group(1)) - 1
-                    break
-
         next_page = (current_page + step) % len(photos)
+        try:
+            page_image = await photos[next_page].read()
+        except discord.HTTPException as error:
+            logger.exception(
+                f"No pude leer la imagen {next_page + 1} de la publicación antigua "
+                f"{interaction.message.id}: {error}"
+            )
+            await interaction.response.send_message(
+                "No pude leer esa imagen. Avísale al staff.",
+                ephemeral=True,
+            )
+            return
+
+        filename = f"account-page-{next_page + 1}.jpg"
         embed = interaction.message.embeds[0].copy()
-        embed.set_image(url=photos[next_page].url)
+        embed.set_image(url=f"attachment://{filename}")
         await interaction.response.edit_message(
             embed=embed,
+            attachments=[
+                discord.File(
+                    io.BytesIO(page_image),
+                    filename=filename,
+                )
+            ],
             view=AccountListingView(page=next_page, total=len(photos)),
         )
 
@@ -2780,7 +2933,7 @@ class AccountListingView(discord.ui.View):
         label="🛒 Comprar Cuenta",
         style=discord.ButtonStyle.danger,
         custom_id="account_listing_purchase",
-        row=1,
+        row=0,
     )
     async def purchase_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
@@ -2845,19 +2998,16 @@ class AccountPublishPreviewView(discord.ui.View):
     @discord.ui.button(label="Publicar en el canal", style=discord.ButtonStyle.danger, row=0)
     async def publish_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer(ephemeral=True, thinking=True)
-        files = [
-            discord.File(
-                io.BytesIO(page_image),
-                filename=f"account-page-{index}.jpg",
-            )
-            for index, page_image in enumerate(self.page_images, start=1)
-        ]
+        first_page_file = discord.File(
+            io.BytesIO(self.page_images[0]),
+            filename="account-page-1.jpg",
+        )
         listing_embed = self.embed.copy()
         listing_embed.set_image(url="attachment://account-page-1.jpg")
         try:
             listing = await self.target_channel.send(
                 embed=listing_embed,
-                files=files,
+                file=first_page_file,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
         except discord.HTTPException as error:
@@ -2871,7 +3021,7 @@ class AccountPublishPreviewView(discord.ui.View):
         record = dict(self.listing_data)
         record["message_id"] = listing.id
         try:
-            await save_account_listing(record)
+            await save_account_listing(record, self.page_images)
         except AccountListingPersistenceError as error:
             logger.exception(f"No pude guardar los datos de la cuenta {listing.id}: {error}")
             try:
@@ -4506,6 +4656,135 @@ async def panel_tickets(interaction: discord.Interaction):
     await interaction.channel.send(embed=embed, view=view)
     await interaction.followup.send("Panel de tickets enviado correctamente", ephemeral=True)
 
+async def send_account_publish_preview(
+    interaction,
+    publisher_id,
+    guild_id,
+    target_channel,
+    photos,
+    title,
+    description,
+    price,
+    delivery_method,
+    guarantee,
+    guarantee_duration,
+):
+    try:
+        photo_contents = [await photo.read() for photo in photos]
+        page_images = await asyncio.to_thread(
+            build_account_gallery_pages,
+            photo_contents,
+            title,
+            description,
+            price,
+            delivery_method,
+            guarantee,
+            guarantee_duration,
+        )
+    except (discord.HTTPException, OSError, ValueError, Image.DecompressionBombError) as error:
+        logger.exception(f"No pude preparar las imágenes de la cuenta '{title}': {error}")
+        await interaction.followup.send(
+            "No pude procesar una de las imágenes. Verifica que sean imágenes válidas y vuelve a intentarlo.",
+            ephemeral=True,
+        )
+        return
+
+    embed = discord.Embed(color=config.COLOR_EMBED)
+    embed.set_image(url="attachment://account-page-1.jpg")
+    listing_data = {
+        "guild_id": guild_id,
+        "channel_id": target_channel.id,
+        "publisher_id": publisher_id,
+        "title": title,
+        "description": description,
+        "price": price,
+        "delivery_method": delivery_method,
+        "guarantee": guarantee,
+        "guarantee_duration": guarantee_duration,
+        "characteristics": "",
+    }
+
+    await interaction.followup.send(
+        content=(
+            f"Previsualiza la publicación en {target_channel.mention}. "
+            "Confírmala para publicarla o cancélala para descartarla."
+        ),
+        embed=embed,
+        view=AccountPublishPreviewView(
+            publisher_id,
+            target_channel,
+            embed,
+            page_images,
+            listing_data,
+        ),
+        file=discord.File(
+            io.BytesIO(page_images[0]),
+            filename="account-page-1.jpg",
+        ),
+        ephemeral=True,
+    )
+
+
+class AccountGuaranteeDurationModal(discord.ui.Modal):
+    def __init__(
+        self,
+        publisher_id,
+        guild_id,
+        target_channel,
+        photos,
+        title,
+        description,
+        price,
+        delivery_method,
+    ):
+        super().__init__(title="Duración de la garantía", timeout=300)
+        self.duration_input = discord.ui.TextInput(
+            label="¿De cuánto tiempo?",
+            placeholder="Ejemplo: una semana o 3 días",
+            max_length=100,
+        )
+        self.add_item(self.duration_input)
+        self.publisher_id = publisher_id
+        self.guild_id = guild_id
+        self.target_channel = target_channel
+        self.photos = photos
+        self.account_title = title
+        self.account_description = description
+        self.account_price = price
+        self.delivery_method = delivery_method
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if interaction.user.id != self.publisher_id:
+            await interaction.response.send_message(
+                "Solo quien inició la publicación puede continuar.",
+                ephemeral=True,
+            )
+            return
+
+        guarantee_duration = self.duration_input.value.strip()
+        if not guarantee_duration:
+            await interaction.response.send_message(
+                "Escribe cuánto dura la garantía.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await send_account_publish_preview(
+            interaction,
+            publisher_id=self.publisher_id,
+            guild_id=self.guild_id,
+            target_channel=self.target_channel,
+            photos=self.photos,
+            title=self.account_title,
+            description=self.account_description,
+            price=self.account_price,
+            delivery_method=self.delivery_method,
+            guarantee=True,
+            guarantee_duration=guarantee_duration,
+        )
+
+
 @bot.tree.command(name="publicar_cuenta", description="Publica una cuenta disponible para comprar")
 @app_commands.guild_only()
 @has_account_publish_permission()
@@ -4526,6 +4805,9 @@ async def panel_tickets(interaction: discord.Interaction):
     foto2="Foto adicional (opcional)",
     foto3="Foto adicional (opcional)",
     foto4="Foto adicional (opcional)",
+    foto5="Foto adicional (opcional)",
+    foto6="Foto adicional (opcional)",
+    foto7="Foto adicional (opcional)",
 )
 async def publicar_cuenta(
     interaction: discord.Interaction,
@@ -4539,6 +4821,9 @@ async def publicar_cuenta(
     foto2: Optional[discord.Attachment] = None,
     foto3: Optional[discord.Attachment] = None,
     foto4: Optional[discord.Attachment] = None,
+    foto5: Optional[discord.Attachment] = None,
+    foto6: Optional[discord.Attachment] = None,
+    foto7: Optional[discord.Attachment] = None,
 ):
     if not titulo.strip() or len(titulo) > 256:
         await interaction.response.send_message(
@@ -4579,7 +4864,11 @@ async def publicar_cuenta(
         )
         return
 
-    photos = [photo for photo in (foto1, foto2, foto3, foto4) if photo is not None]
+    photos = [
+        photo
+        for photo in (foto1, foto2, foto3, foto4, foto5, foto6, foto7)
+        if photo is not None
+    ]
     allowed_extensions = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
     for photo in photos:
         extension = os.path.splitext(photo.filename)[1].lower()
@@ -4593,60 +4882,35 @@ async def publicar_cuenta(
             )
             return
 
-    await interaction.response.defer(ephemeral=True, thinking=True)
-
-    try:
-        photo_contents = [await photo.read() for photo in photos]
-        guarantee_value = garantia.value == "si"
-        page_images = await asyncio.to_thread(
-            build_account_gallery_pages,
-            photo_contents,
-            titulo.strip(),
-            descripcion.strip(),
-            precio.strip(),
-            metodo_entrega.strip(),
-            guarantee_value,
-        )
-    except (discord.HTTPException, OSError, ValueError, Image.DecompressionBombError) as error:
-        logger.exception(f"No pude preparar las imágenes de la cuenta '{titulo}': {error}")
-        await interaction.followup.send(
-            "No pude procesar una de las imágenes. Verifica que sean imágenes válidas y vuelve a intentarlo.",
-            ephemeral=True,
+    guarantee_value = garantia.value == "si"
+    if guarantee_value:
+        await interaction.response.send_modal(
+            AccountGuaranteeDurationModal(
+                publisher_id=interaction.user.id,
+                guild_id=interaction.guild.id,
+                target_channel=canal,
+                photos=photos,
+                title=titulo.strip(),
+                description=descripcion.strip(),
+                price=precio.strip(),
+                delivery_method=metodo_entrega.strip(),
+            )
         )
         return
 
-    embed = discord.Embed(color=config.COLOR_EMBED)
-    embed.set_image(url="attachment://account-page-1.jpg")
-    listing_data = {
-        "guild_id": interaction.guild.id,
-        "channel_id": canal.id,
-        "publisher_id": interaction.user.id,
-        "title": titulo.strip(),
-        "description": descripcion.strip(),
-        "price": precio.strip(),
-        "delivery_method": metodo_entrega.strip(),
-        "guarantee": guarantee_value,
-        "characteristics": "",
-    }
-
-    await interaction.followup.send(
-        content=(
-            f"Previsualiza la publicación en {canal.mention}. "
-            "Confírmala para publicarla o cancélala para descartarla."
-        ),
-        embed=embed,
-        view=AccountPublishPreviewView(
-            interaction.user.id,
-            canal,
-            embed,
-            page_images,
-            listing_data,
-        ),
-        file=discord.File(
-            io.BytesIO(page_images[0]),
-            filename="account-page-1.jpg",
-        ),
-        ephemeral=True,
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    await send_account_publish_preview(
+        interaction,
+        publisher_id=interaction.user.id,
+        guild_id=interaction.guild.id,
+        target_channel=canal,
+        photos=photos,
+        title=titulo.strip(),
+        description=descripcion.strip(),
+        price=precio.strip(),
+        delivery_method=metodo_entrega.strip(),
+        guarantee=False,
+        guarantee_duration="",
     )
 
 @bot.tree.command(name="publicar_reglas", description="Publica las reglas oficiales en este canal")
@@ -5218,6 +5482,12 @@ async def vouch(
     if not imagen.content_type or not imagen.content_type.startswith("image/"):
         await interaction.followup.send("La evidencia debe ser una imagen.", ephemeral=True)
         return
+    try:
+        image_file = await imagen.to_file()
+    except discord.HTTPException as error:
+        logger.exception(f"No pude leer la imagen del vouch: {error}")
+        await interaction.followup.send("No pude procesar la foto del vouch.", ephemeral=True)
+        return
     vouch_number = await get_next_vouch_number(channel)
     embed = discord.Embed(title="⭐ NUEVO VOUCH", color=config.COLOR_EMBED)
     embed.add_field(name="👤 Cliente", value=cliente.mention, inline=False)
@@ -5225,12 +5495,13 @@ async def vouch(
     embed.add_field(name="🛒 Producto", value=producto, inline=False)
     embed.add_field(name="💰 Compra", value="Completada", inline=False)
     embed.add_field(name="💬 Comentario", value=f'“{comentario}”', inline=False)
-    embed.set_image(url=imagen.url)
+    embed.set_image(url=f"attachment://{image_file.filename}")
     embed.set_footer(text=f"NEXUS • Vouch #{vouch_number}")
     embed.timestamp = discord.utils.utcnow()
     await channel.send(
         content=f"✅ +1 VOUCH • Cliente: {cliente.mention} • Vendedor: {vendedor.mention}",
         embed=embed,
+        file=image_file,
         allowed_mentions=discord.AllowedMentions(users=True)
     )
     if counts_as_account_purchase(producto, comentario):
@@ -5300,6 +5571,15 @@ async def vouchdrop(
         return
 
     await interaction.response.defer(ephemeral=True)
+    try:
+        image_file = await imagen.to_file()
+    except discord.HTTPException as error:
+        logger.exception(f"No pude leer la imagen del vouch de Drop: {error}")
+        await interaction.followup.send(
+            "No pude procesar la foto del vouch de Drop.",
+            ephemeral=True,
+        )
+        return
     vouch_number = await get_next_vouch_number(channel)
     embed = discord.Embed(
         title="⭐ NUEVO VOUCH",
@@ -5310,13 +5590,14 @@ async def vouchdrop(
     embed.add_field(name="🎁 Producto", value=producto, inline=False)
     embed.add_field(name="🎁 Drop", value="Completado", inline=False)
     embed.add_field(name="💬 Comentario", value=f'“{comentario}”', inline=False)
-    embed.set_image(url=imagen.url)
+    embed.set_image(url=f"attachment://{image_file.filename}")
     embed.set_footer(text=f"NEXUS • Vouch #{vouch_number}")
     embed.timestamp = discord.utils.utcnow()
 
     await channel.send(
         content=f"✅ +1 VOUCH {autor.mention}",
         embed=embed,
+        file=image_file,
         allowed_mentions=discord.AllowedMentions(users=True)
     )
     await interaction.followup.send(f"✅ Vouch de Drop publicado en {channel.mention}.", ephemeral=True)
