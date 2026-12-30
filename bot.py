@@ -4540,9 +4540,9 @@ async def publicar_cuenta(
     foto3: Optional[discord.Attachment] = None,
     foto4: Optional[discord.Attachment] = None,
 ):
-    if not titulo.strip() or len(titulo) > 100:
+    if not titulo.strip() or len(titulo) > 256:
         await interaction.response.send_message(
-            "El título debe tener entre 1 y 100 caracteres.",
+            "El título debe tener entre 1 y 256 caracteres.",
             ephemeral=True,
         )
         return
