@@ -21,7 +21,7 @@ import io
 from datetime import datetime, timedelta
 import pytz
 import random
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 def has_admin_role():
     """Permite estos comandos al dueño o al rol coadministrador."""
@@ -29,6 +29,19 @@ def has_admin_role():
         if interaction.guild is None:
             return False
         if interaction.user.id == interaction.guild.owner_id:
+            return True
+        role = get_co_admin_role(interaction.guild)
+        return role is not None and role in interaction.user.roles
+    return app_commands.check(predicate)
+
+def has_account_publish_permission():
+    async def predicate(interaction: discord.Interaction):
+        if interaction.guild is None:
+            return False
+        if (
+            interaction.user.id == interaction.guild.owner_id
+            or interaction.user.guild_permissions.administrator
+        ):
             return True
         role = get_co_admin_role(interaction.guild)
         return role is not None and role in interaction.user.roles
@@ -1914,7 +1927,14 @@ class TicketControlView(discord.ui.View):
         # Solo staff puede reclamar
         staff_role = interaction.guild.get_role(config.SUPPORT_ROLE_ID) if config.SUPPORT_ROLE_ID else None
         admin_role = interaction.guild.get_role(config.ADMIN_ROLE_ID) if config.ADMIN_ROLE_ID else None
-        is_staff = (staff_role and staff_role in interaction.user.roles) or (admin_role and admin_role in interaction.user.roles)
+        co_admin_role = get_co_admin_role(interaction.guild)
+        is_staff = (
+            (staff_role and staff_role in interaction.user.roles)
+            or (admin_role and admin_role in interaction.user.roles)
+            or (co_admin_role and co_admin_role in interaction.user.roles)
+            or interaction.user.guild_permissions.administrator
+            or interaction.user.id == interaction.guild.owner_id
+        )
         if not is_staff:
             await interaction.response.send_message("❌ Solo el staff puede reclamar tickets.", ephemeral=True)
             return
@@ -1981,7 +2001,12 @@ def _get_next_ticket_channel_name(guild, base_name: str) -> str:
             return candidate
         number += 1
 
-async def _create_ticket_channel(interaction: discord.Interaction, category_key: str):
+async def _create_ticket_channel(
+    interaction: discord.Interaction,
+    category_key: str,
+    account_name: Optional[str] = None,
+    account_price: Optional[str] = None,
+):
     await interaction.response.defer(ephemeral=True)
 
     guild = interaction.guild
@@ -2015,6 +2040,13 @@ async def _create_ticket_channel(interaction: discord.Interaction, category_key:
         support_role = guild.get_role(config.SUPPORT_ROLE_ID)
         if support_role:
             overwrites[support_role] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True)
+    admin_role = guild.get_role(config.ADMIN_ROLE_ID) if config.ADMIN_ROLE_ID else None
+    if admin_role:
+        overwrites[admin_role] = discord.PermissionOverwrite(
+            view_channel=True,
+            send_messages=True,
+            read_message_history=True,
+        )
     co_admin_role = get_co_admin_role(guild)
     if co_admin_role:
         overwrites[co_admin_role] = discord.PermissionOverwrite(
@@ -2039,12 +2071,19 @@ async def _create_ticket_channel(interaction: discord.Interaction, category_key:
     base_channel_name = f"{prefix}-{sanitized_name}"
     channel_name = _get_next_ticket_channel_name(guild, base_channel_name)
 
+    ticket_topic = (
+        f"Ticket de {interaction.user.name} - Tipo: {category_key} "
+        f"- ticket_owner_id:{interaction.user.id}"
+    )
+    if category_key == "comprar_cuenta" and account_name:
+        ticket_topic += f" - Cuenta: {account_name} - Precio: {account_price or 'No indicado'}"
+
     try:
         ticket_channel = await guild.create_text_channel(
             name=channel_name,
             category=category,
             overwrites=overwrites,
-            topic=f"Ticket de {interaction.user.name} - Tipo: {category_key} - ticket_owner_id:{interaction.user.id}"
+            topic=ticket_topic[:1024],
         )
     except Exception as e:
         await interaction.followup.send(f"No se pudo crear el canal de ticket: {e}", ephemeral=True)
@@ -2084,6 +2123,15 @@ async def _create_ticket_channel(interaction: discord.Interaction, category_key:
             "**Nexus Stock — Ticket System**"
         )
     }
+    if category_key == "comprar_cuenta" and account_name:
+        ticket_messages["comprar_cuenta"] = (
+            "🔴 **NEXUS STOCK — COMPRA**\n\n"
+            f"> 👤 **{interaction.user.mention}** quiere comprar **{account_name}**.\n"
+            f"💰 **Precio publicado:** {account_price or 'No indicado'}\n\n"
+            "Un miembro del Staff atenderá la compra dentro de este ticket.\n"
+            "Abrir el ticket no completa ni confirma ningún pago.\n\n"
+            "**Nexus Stock — Ticket System**"
+        )
     embed = discord.Embed(
         description=ticket_messages.get(category_key, ticket_messages["otra_consulta"]),
         color=config.COLOR_EMBED
@@ -2239,17 +2287,171 @@ class TicketOpenView(discord.ui.View):
         super().__init__(timeout=None)
         self.add_item(TicketPanelSelect())
 
+def build_account_gallery_pages(photo_contents):
+    images = []
+    for photo_content in photo_contents:
+        with Image.open(io.BytesIO(photo_content)) as source:
+            images.append(ImageOps.exif_transpose(source).convert("RGB"))
+
+    width = 1280
+    height = 660
+    gallery_x = 36
+    gallery_y = 120
+    gallery_width = width - gallery_x * 2
+    gallery_height = 380
+    page_images = []
+
+    for selected_index, selected_image in enumerate(images):
+        canvas = Image.new("RGB", (width, height), (9, 9, 13))
+        draw = ImageDraw.Draw(canvas)
+        draw.rounded_rectangle(
+            (8, 8, width - 9, height - 9),
+            radius=24,
+            outline=(190, 18, 30),
+            width=4,
+        )
+        draw.rectangle((30, 25, width - 30, 30), fill=(220, 20, 38))
+
+        title_font = _survey_font(42, bold=True)
+        subtitle_font = _survey_font(22, bold=True)
+        brand = "NEXUS STOCK"
+        brand_width = draw.textlength(brand, font=title_font)
+        draw.text(
+            ((width - brand_width) / 2, 39),
+            brand,
+            fill=(245, 245, 248),
+            font=title_font,
+        )
+        subtitle = "¡NUEVA CUENTA DISPONIBLE!"
+        subtitle_width = draw.textlength(subtitle, font=subtitle_font)
+        draw.text(
+            ((width - subtitle_width) / 2, 88),
+            subtitle,
+            fill=(235, 38, 50),
+            font=subtitle_font,
+        )
+
+        hero = ImageOps.fit(
+            selected_image,
+            (gallery_width, gallery_height),
+            method=Image.Resampling.LANCZOS,
+        )
+        hero_mask = Image.new("L", hero.size, 0)
+        ImageDraw.Draw(hero_mask).rounded_rectangle(
+            (0, 0, hero.width - 1, hero.height - 1),
+            radius=20,
+            fill=255,
+        )
+        canvas.paste(hero, (gallery_x, gallery_y), hero_mask)
+        draw.rounded_rectangle(
+            (
+                gallery_x,
+                gallery_y,
+                gallery_x + gallery_width,
+                gallery_y + gallery_height,
+            ),
+            radius=20,
+            outline=(220, 20, 38),
+            width=4,
+        )
+
+        arrow_font = _survey_font(56, bold=True)
+        for center_x, arrow in ((gallery_x + 42, "‹"), (width - gallery_x - 42, "›")):
+            radius = 30
+            draw.ellipse(
+                (
+                    center_x - radius,
+                    gallery_y + gallery_height // 2 - radius,
+                    center_x + radius,
+                    gallery_y + gallery_height // 2 + radius,
+                ),
+                fill=(11, 11, 14),
+                outline=(225, 225, 230),
+                width=3,
+            )
+            arrow_box = draw.textbbox((0, 0), arrow, font=arrow_font)
+            arrow_width = arrow_box[2] - arrow_box[0]
+            arrow_height = arrow_box[3] - arrow_box[1]
+            draw.text(
+                (
+                    center_x - arrow_width / 2,
+                    gallery_y + gallery_height // 2 - arrow_height / 2 - arrow_box[1],
+                ),
+                arrow,
+                fill=(255, 255, 255),
+                font=arrow_font,
+            )
+
+        page_label = f"{selected_index + 1} / {len(images)}"
+        page_font = _survey_font(18, bold=True)
+        page_width = draw.textlength(page_label, font=page_font)
+        pill_width = page_width + 36
+        pill_x = (width - pill_width) // 2
+        pill_y = gallery_y + gallery_height - 18
+        draw.rounded_rectangle(
+            (pill_x, pill_y, pill_x + pill_width, pill_y + 34),
+            radius=17,
+            fill=(12, 12, 16),
+            outline=(220, 20, 38),
+            width=2,
+        )
+        draw.text(
+            (pill_x + 18, pill_y + 7),
+            page_label,
+            fill=(255, 255, 255),
+            font=page_font,
+        )
+
+        thumbnail_width = 294
+        thumbnail_height = 94
+        thumbnail_gap = 12
+        thumbnails_width = len(images) * thumbnail_width + (len(images) - 1) * thumbnail_gap
+        thumbnail_start_x = (width - thumbnails_width) // 2
+        thumbnail_y = 536
+        for thumbnail_index, thumbnail_image in enumerate(images):
+            thumbnail_x = thumbnail_start_x + thumbnail_index * (thumbnail_width + thumbnail_gap)
+            thumbnail = ImageOps.fit(
+                thumbnail_image,
+                (thumbnail_width, thumbnail_height),
+                method=Image.Resampling.LANCZOS,
+            )
+            thumbnail_mask = Image.new("L", thumbnail.size, 0)
+            ImageDraw.Draw(thumbnail_mask).rounded_rectangle(
+                (0, 0, thumbnail.width - 1, thumbnail.height - 1),
+                radius=10,
+                fill=255,
+            )
+            canvas.paste(thumbnail, (thumbnail_x, thumbnail_y), thumbnail_mask)
+            draw.rounded_rectangle(
+                (
+                    thumbnail_x,
+                    thumbnail_y,
+                    thumbnail_x + thumbnail_width,
+                    thumbnail_y + thumbnail_height,
+                ),
+                radius=10,
+                outline=(235, 28, 42) if thumbnail_index == selected_index else (80, 80, 88),
+                width=4 if thumbnail_index == selected_index else 2,
+            )
+
+        output = io.BytesIO()
+        canvas.save(output, format="JPEG", quality=86, optimize=True)
+        page_images.append(output.getvalue())
+
+    return page_images
+
+
 class AccountListingView(discord.ui.View):
     def __init__(self, page=0, total=1):
         super().__init__(timeout=None)
-        self.page_button.label = f"{page + 1}/{total}"
+        self.page_button.label = f"{page + 1} / {total}"
         self.previous_button.disabled = total <= 1
         self.next_button.disabled = total <= 1
 
     async def change_photo(self, interaction: discord.Interaction, step: int):
         photos = [
             attachment for attachment in interaction.message.attachments
-            if attachment.filename.startswith("account-photo-")
+            if attachment.filename.startswith(("account-page-", "account-photo-"))
         ]
         if not photos:
             await interaction.response.send_message(
@@ -2262,7 +2464,7 @@ class AccountListingView(discord.ui.View):
         for row in interaction.message.components:
             for component in row.children:
                 if component.custom_id == "account_listing_page":
-                    match = re.fullmatch(r"(\d+)/(\d+)", component.label or "")
+                    match = re.fullmatch(r"(\d+)\s*/\s*(\d+)", component.label or "")
                     if match:
                         current_page = int(match.group(1)) - 1
                     break
@@ -2285,7 +2487,7 @@ class AccountListingView(discord.ui.View):
         await self.change_photo(interaction, -1)
 
     @discord.ui.button(
-        label="1/1",
+        label="1 / 1",
         style=discord.ButtonStyle.secondary,
         custom_id="account_listing_page",
         disabled=True,
@@ -2310,7 +2512,89 @@ class AccountListingView(discord.ui.View):
         row=1,
     )
     async def purchase_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await _create_ticket_channel(interaction, "comprar_cuenta")
+        if not interaction.message.embeds:
+            await interaction.response.send_message(
+                "No pude leer los datos de esta cuenta. Avísale al staff.",
+                ephemeral=True,
+            )
+            return
+
+        listing_embed = interaction.message.embeds[0]
+        price = next(
+            (
+                field.value
+                for field in listing_embed.fields
+                if field.name == "💰 Precio"
+            ),
+            "No indicado",
+        )
+        await _create_ticket_channel(
+            interaction,
+            "comprar_cuenta",
+            account_name=listing_embed.title or "Cuenta disponible",
+            account_price=price,
+        )
+
+
+class AccountPublishPreviewView(discord.ui.View):
+    def __init__(self, publisher_id, target_channel, embed, page_images):
+        super().__init__(timeout=300)
+        self.publisher_id = publisher_id
+        self.target_channel = target_channel
+        self.embed = embed
+        self.page_images = page_images
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id == self.publisher_id:
+            return True
+        await interaction.response.send_message(
+            "Solo quien preparó esta publicación puede confirmarla o cancelarla.",
+            ephemeral=True,
+        )
+        return False
+
+    @discord.ui.button(label="Publicar en el canal", style=discord.ButtonStyle.danger, row=0)
+    async def publish_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        files = [
+            discord.File(
+                io.BytesIO(page_image),
+                filename=f"account-page-{index}.jpg",
+            )
+            for index, page_image in enumerate(self.page_images, start=1)
+        ]
+        listing_embed = self.embed.copy()
+        listing_embed.set_image(url="attachment://account-page-1.jpg")
+        try:
+            listing = await self.target_channel.send(
+                embed=listing_embed,
+                view=AccountListingView(total=len(self.page_images)),
+                files=files,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.HTTPException as error:
+            logger.exception(f"No pude publicar la cuenta en #{self.target_channel.name}: {error}")
+            await interaction.followup.send(
+                "No pude publicar la cuenta. Revisa los permisos del canal y vuelve a intentarlo.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.edit_original_response(
+            content=f"✅ Cuenta publicada en {self.target_channel.mention}: {listing.jump_url}",
+            embed=None,
+            attachments=[],
+            view=None,
+        )
+
+    @discord.ui.button(label="Cancelar", style=discord.ButtonStyle.secondary, row=0)
+    async def cancel_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.edit_message(
+            content="Publicación cancelada. No se envió nada al canal.",
+            embed=None,
+            attachments=[],
+            view=None,
+        )
 
 async def sync_co_admin_ticket_access(guild):
     role = get_co_admin_role(guild)
@@ -3901,22 +4185,36 @@ async def panel_tickets(interaction: discord.Interaction):
 
 @bot.tree.command(name="publicar_cuenta", description="Publica una cuenta disponible para comprar")
 @app_commands.guild_only()
-@has_admin_role()
+@has_account_publish_permission()
+@app_commands.choices(
+    garantia=[
+        app_commands.Choice(name="Sí", value="si"),
+        app_commands.Choice(name="No", value="no"),
+    ]
+)
 @app_commands.describe(
     titulo="Nombre de la cuenta o producto",
     precio="Precio, por ejemplo $5 USD",
     descripcion="Detalles de la cuenta",
+    metodo_entrega="Cómo se realizará la entrega",
+    garantia="Selecciona si esta cuenta incluye garantía",
+    canal="Canal donde se publicará la cuenta",
     foto1="Foto principal (obligatoria)",
     foto2="Foto adicional (opcional)",
     foto3="Foto adicional (opcional)",
     foto4="Foto adicional (opcional)",
+    caracteristicas="Características adicionales de la cuenta",
 )
 async def publicar_cuenta(
     interaction: discord.Interaction,
     titulo: str,
     precio: str,
     descripcion: str,
+    metodo_entrega: str,
+    garantia: app_commands.Choice[str],
+    canal: discord.TextChannel,
     foto1: discord.Attachment,
+    caracteristicas: Optional[str] = None,
     foto2: Optional[discord.Attachment] = None,
     foto3: Optional[discord.Attachment] = None,
     foto4: Optional[discord.Attachment] = None,
@@ -3939,6 +4237,33 @@ async def publicar_cuenta(
             ephemeral=True,
         )
         return
+    if not metodo_entrega.strip() or len(metodo_entrega) > 200:
+        await interaction.response.send_message(
+            "El método de entrega debe tener entre 1 y 200 caracteres.",
+            ephemeral=True,
+        )
+        return
+    if caracteristicas is not None and len(caracteristicas) > 600:
+        await interaction.response.send_message(
+            "Las características no pueden superar los 600 caracteres.",
+            ephemeral=True,
+        )
+        return
+
+    bot_member = interaction.guild.me
+    permissions = canal.permissions_for(bot_member) if bot_member else None
+    if (
+        permissions is None
+        or not permissions.view_channel
+        or not permissions.send_messages
+        or not permissions.embed_links
+        or not permissions.attach_files
+    ):
+        await interaction.response.send_message(
+            "Necesito permisos para ver el canal, enviar mensajes, insertar enlaces e incluir archivos.",
+            ephemeral=True,
+        )
+        return
 
     photos = [photo for photo in (foto1, foto2, foto3, foto4) if photo is not None]
     allowed_extensions = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
@@ -3956,48 +4281,60 @@ async def publicar_cuenta(
 
     await interaction.response.defer(ephemeral=True, thinking=True)
 
-    files = []
-    for index, photo in enumerate(photos, start=1):
-        extension = os.path.splitext(photo.filename)[1].lower()
-        filename = f"account-photo-{index}{extension}"
-        files.append(
-            discord.File(
-                io.BytesIO(await photo.read()),
-                filename=filename,
-            )
+    try:
+        photo_contents = [await photo.read() for photo in photos]
+        page_images = await asyncio.to_thread(
+            build_account_gallery_pages,
+            photo_contents,
         )
+    except (discord.HTTPException, OSError, ValueError, Image.DecompressionBombError) as error:
+        logger.exception(f"No pude preparar las imágenes de la cuenta '{titulo}': {error}")
+        await interaction.followup.send(
+            "No pude procesar una de las imágenes. Verifica que sean imágenes válidas y vuelve a intentarlo.",
+            ephemeral=True,
+        )
+        return
 
     embed = discord.Embed(
-        title=f"⭐ {titulo.strip()}",
+        title=titulo.strip(),
         description=descripcion.strip(),
         color=config.COLOR_EMBED,
     )
     embed.add_field(name="💰 Precio", value=precio.strip(), inline=True)
     embed.add_field(
         name="📦 Método de entrega",
-        value="Se coordina mediante ticket de compra.",
+        value=metodo_entrega.strip(),
         inline=True,
     )
-    embed.set_image(url=f"attachment://{files[0].filename}")
-    embed.set_footer(text="Nexus Stock • Calidad y confianza")
-
-    try:
-        listing = await interaction.channel.send(
-            embed=embed,
-            view=AccountListingView(total=len(photos)),
-            files=files,
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
-    except discord.HTTPException as error:
-        logger.exception(f"No pude publicar la cuenta '{titulo}': {error}")
-        await interaction.followup.send(
-            "No pude publicar la cuenta. Revisa los permisos del canal y el tamaño de las fotos.",
-            ephemeral=True,
-        )
-        return
+    embed.add_field(
+        name="Garantía",
+        value="Sí" if garantia.value == "si" else "No",
+        inline=True,
+    )
+    embed.add_field(
+        name="⭐ Características",
+        value=caracteristicas.strip() if caracteristicas and caracteristicas.strip() else "No especificadas",
+        inline=False,
+    )
+    embed.set_image(url="attachment://account-page-1.jpg")
+    embed.set_footer(text="NEXUS STOCK • CALIDAD Y CONFIANZA")
 
     await interaction.followup.send(
-        f"✅ Cuenta publicada: {listing.jump_url}",
+        content=(
+            f"Previsualiza la publicación en {canal.mention}. "
+            "Confírmala para publicarla o cancélala para descartarla."
+        ),
+        embed=embed,
+        view=AccountPublishPreviewView(
+            interaction.user.id,
+            canal,
+            embed,
+            page_images,
+        ),
+        file=discord.File(
+            io.BytesIO(page_images[0]),
+            filename="account-page-1.jpg",
+        ),
         ephemeral=True,
     )
 
