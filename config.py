@@ -159,6 +159,20 @@ Esa información es **privada** y no podemos revelar detalles sobre nuestros mé
 🪄 Es como pedirle a un mago que revele sus trucos... parte del trabajo es mantener el secreto.
 
 Gracias por entender y respetar nuestra privacidad. 🤝"""
+	},
+	{
+		"key": "stock_disponible",
+		"cooldown_seconds": 0,
+		"keywords": ["cuentas disponibles", "cuenta disponible", "tienes cuentas", "tienen cuentas", "hay cuentas", "cuentas en stock", "cuenta en stock", "stock actual", "stock de cuentas", "cuando hay restock", "cuando vuelve el stock", "restock", "accounts available", "do you have accounts"],
+		"message": """📢 **¿BUSCAS CUENTAS DISPONIBLES?**
+
+Todas nuestras cuentas disponibles se encuentran en **NEXUS STOCK**.
+
+🛒 Dirígete al canal **#nexus-stock** para consultar nuestro stock actual y descubrir las cuentas disponibles.
+
+⏳ **¿No encuentras ninguna cuenta?** ¡No te preocupes! Ten paciencia, pronto tendremos nuevo restock. Mantente pendiente para no perderte las próximas novedades.
+
+🔴 **NEXUS STOCK** — Siempre atentos al próximo restock."""
 	}
 ]
 

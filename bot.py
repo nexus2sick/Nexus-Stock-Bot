@@ -2969,9 +2969,11 @@ async def maybe_send_faq(message) -> bool:
         cooldown_key = (message.channel.id, topic["key"])
         now = discord.utils.utcnow().timestamp()
         last_sent = bot.faq_cooldown.get(cooldown_key, 0)
-        if now - last_sent < config.FAQ_COOLDOWN_SECONDS:
+        cooldown_seconds = topic.get("cooldown_seconds", config.FAQ_COOLDOWN_SECONDS)
+        if cooldown_seconds and now - last_sent < cooldown_seconds:
             return True
-        bot.faq_cooldown[cooldown_key] = now
+        if cooldown_seconds:
+            bot.faq_cooldown[cooldown_key] = now
         faq_embed = discord.Embed(
             description=topic["message"],
             color=config.COLOR_EMBED
@@ -3192,6 +3194,11 @@ async def on_message(message):
     if message.author.bot:
         return
 
+    try:
+        await maybe_send_faq(message)
+    except Exception as e:
+        logger.error(f"Error enviando FAQ automático: {e}")
+
     if message.guild and config.REPUTATION_ENABLED and message.author.id != message.guild.owner_id:
         reputation_channel = get_configured_channel(message.guild, config.REPUTATION_CHANNEL_ID, config.REPUTATION_CHANNEL_NAME)
         if reputation_channel and message.channel.id == reputation_channel.id:
@@ -3234,11 +3241,6 @@ async def on_message(message):
                     credited_member=message.author
                 )
                 logger.info(f"Vouch con $ detectado sin mención en canal de {seller_name}, compra registrada para autor {message.author.name} (ID: {message.author.id})")
-
-    try:
-        await maybe_send_faq(message)
-    except Exception as e:
-        logger.error(f"Error enviando FAQ automático: {e}")
 
     if message.guild and message.guild.owner_id in message.raw_mentions and message.author.id != message.guild.owner_id:
         try:
