@@ -163,7 +163,26 @@ Gracias por entender y respetar nuestra privacidad. 🤝"""
 	{
 		"key": "stock_disponible",
 		"cooldown_seconds": 0,
-		"keywords": ["cuentas disponibles", "cuenta disponible", "tienes cuentas", "tienen cuentas", "hay cuentas", "cuentas en stock", "cuenta en stock", "stock actual", "stock de cuentas", "cuando hay restock", "cuando vuelve el stock", "restock", "accounts available", "do you have accounts"],
+		"keywords": [
+			"cuentas disponibles", "cuenta disponible", "tienes cuentas", "tienen cuentas", "hay cuentas",
+			"cuentas en stock", "cuenta en stock", "stock actual", "stock de cuentas",
+			"cuando hay restock", "cuando vuelve el stock", "restock", "accounts available", "do you have accounts",
+			"te quedan cuentas", "te queda alguna cuenta", "tienes cuentas disponibles", "hay cuentas disponibles",
+			"queda stock", "tienes stock", "hay stock", "qué cuentas tienes", "que cuentas quedan",
+			"qué tienes disponible", "tienes algo disponible", "hay algo en venta", "sigues teniendo cuentas",
+			"aún tienes cuentas", "te quedan cuentas de play", "tienes cuentas de play", "hay cuentas ps4",
+			"hay cuentas ps5", "tienes cuentas psn", "te queda alguna psn", "vendes cuentas de playstation",
+			"tienes alguna cuenta de ps", "hay stock de play", "te quedan cuentas de fortnite", "tienes cuentas fn",
+			"hay cuentas fn", "tienes alguna fort", "te queda alguna fortnite", "hay stock de fortnite",
+			"vendes cuentas de fortnite", "tienes cuentas con skins", "hay cuentas con skins", "tienes cuentas de xbox",
+			"te quedan cuentas xbox", "tienes cuentas de steam", "hay cuentas de steam", "tienes cuentas de epic",
+			"te quedan cuentas de epic", "tienes cuentas de minecraft", "hay cuentas de minecraft",
+			"tienes cuentas de roblox", "hay cuentas de roblox", "cuando llega restock", "cuándo reponen",
+			"cuando vuelven a tener", "habrá restock", "va a llegar stock", "cuando suben cuentas",
+			"cuando ponen más cuentas", "van a subir más", "cuándo habrá más cuentas", "cuanto cuestan las cuentas",
+			"a cuanto las tienes", "qué precio tienen", "cuánto vale una cuenta", "tienes alguna barata",
+			"hay ofertas", "qué cuentas están en venta", "puedo comprar una cuenta", "cómo compro"
+		],
 		"message": """📢 **¿BUSCAS CUENTAS DISPONIBLES?**
 
 Todas nuestras cuentas disponibles se encuentran en **NEXUS STOCK**.
