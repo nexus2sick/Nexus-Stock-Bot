@@ -213,7 +213,11 @@ Gracias por entender y respetar nuestra privacidad. 🤝"""
 			"me interesa una cuenta", "quiero una cuenta", "busco cuenta", "busco acc",
 			"tienes algo para vender", "q vendes", "q tienes en stock", "que hay pa mi",
 			"tienes cuenta con", "tienes cuentas nfa", "tienes cuenta fa",
-			"tienes cuenta headless", "tienes cuenta headless?"
+			"tienes cuenta headless", "tienes cuenta headless?",
+			"cuenta full tryhard", "full tryhard sin nada exclusivo",
+			"cuenta tryhard sin nada exclusivo", "sin nada exclusivo",
+			"puedes conseguir alguna para stock", "conseguir alguna para stock",
+			"puedes conseguir una para stock", "conseguir una para stock"
 		],
 		"message": """📢 **¿BUSCAS CUENTAS DISPONIBLES?**
 
