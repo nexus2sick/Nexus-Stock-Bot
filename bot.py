@@ -3365,6 +3365,8 @@ def _faq_keyword_matches(content: str, keyword: str) -> bool:
     needle = _faq_normalize(keyword)
     if not haystack or not needle:
         return False
+    if needle in {"hay", "queda", "tienes"}:
+        return haystack == needle
     if " " in needle:
         return needle in haystack
     return bool(re.search(rf"(^|\s){re.escape(needle)}s?(\s|$)", haystack))
@@ -3387,7 +3389,17 @@ async def maybe_send_faq(message) -> bool:
         if cooldown_seconds:
             bot.faq_cooldown[cooldown_key] = now
         faq_message = topic["message"]
-        if topic["key"] == "stock_disponible":
+        if topic["key"] == "drops":
+            drop_channel = get_configured_channel(
+                message.guild,
+                config.DROP_CHANNEL_ID,
+                config.DROP_CHANNEL_NAME,
+            )
+            if drop_channel is None:
+                logger.warning("No se encontró el canal de Drops configurado para la FAQ.")
+            else:
+                faq_message = faq_message.replace("**#drops**", drop_channel.mention)
+        elif topic["key"] == "stock_disponible":
             stock_channel = get_configured_channel(message.guild, None, "nexus-stock")
             if stock_channel is None:
                 logger.warning("No se encontró el canal #nexus-stock para la FAQ de stock.")
@@ -3594,17 +3606,38 @@ async def on_message(message):
         discord.MessageType.premium_guild_tier_3
     ):
         try:
-            boost_channel = message.guild.get_channel(config.BOOST_CHANNEL_ID)
+            boost_channel = get_configured_channel(
+                message.guild,
+                config.BOOST_CHANNEL_ID,
+                config.BOOST_CHANNEL_NAME,
+            )
             if boost_channel:
                 embed = discord.Embed(
-                    title="Nuevo Boost en el Servidor",
-                    description=f"Muchas gracias a {message.author.mention} por mejorar el servidor con su Boost. ¡Tu apoyo nos ayuda a seguir creciendo!",
+                    description=(
+                        "🚀 **¡GRACIAS POR IMPULSAR NEXUS STOCK!**\n\n"
+                        "¡Tenemos un nuevo booster en la familia!\n\n"
+                        f"💎 **Usuario:** {message.author.mention}\n\n"
+                        "Gracias por apoyar y darle un impulso a nuestra comunidad. "
+                        "Tu boost ayuda a que **NEXUS STOCK** siga creciendo.\n\n"
+                        "❤️ ¡Agradecemos muchísimo tu apoyo!\n\n"
+                        "🔴 **NEXUS STOCK** • THANKS FOR BOOSTING"
+                    ),
                     color=config.COLOR_EMBED
                 )
-                embed.set_thumbnail(url=message.author.display_avatar.url if message.author.display_avatar else None)
-                embed.set_footer(text="NexusStore © Todos los derechos reservados")
                 embed.timestamp = discord.utils.utcnow()
-                await boost_channel.send(embed=embed)
+                await boost_channel.send(
+                    embed=embed,
+                    allowed_mentions=discord.AllowedMentions(
+                        users=True,
+                        roles=False,
+                        everyone=False,
+                    ),
+                )
+            else:
+                logger.warning(
+                    "No encontré el canal de boosts configurado "
+                    f"(ID={config.BOOST_CHANNEL_ID}, nombre={config.BOOST_CHANNEL_NAME!r})."
+                )
         except Exception as e:
             logger.error(f"Error al enviar notificacion de boost: {e}")
         return

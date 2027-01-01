@@ -16,7 +16,8 @@ CHAT_CHANNEL_ID = 1509359333140594768
 CHAT_CHANNEL_NAME = "💬・chat"
 GOODBYE_CHANNEL_ID = None
 GOODBYE_CHANNEL_NAME = "👋・despedidas"
-BOOST_CHANNEL_ID = None  # ID del canal para notificaciones de boost
+BOOST_CHANNEL_ID = None  # ID opcional del canal para notificaciones de boost
+BOOST_CHANNEL_NAME = "📢・updates"
 WELCOME_BANNER = None  # Sin banner externo
 
 # Configuración de Invitaciones
@@ -96,12 +97,18 @@ FAQ_COOLDOWN_SECONDS = 30
 FAQ_TOPICS = [
 	{
 		"key": "drops",
-		"keywords": ["como funciona eso de los drops", "como funcionan los drops", "dropeo", "el drop", "los drops", "funcionan los drops", "eso de los drops", "reclamar drop", "reclamar un drop"],
+		"keywords": [
+			"drop", "drops", "como funciona eso de los drops", "como funcionan los drops",
+			"dropeo", "el drop", "los drops", "funcionan los drops", "eso de los drops",
+			"reclamar drop", "reclamar un drop", "cuando hay drop", "cuando es el drop",
+			"como participar en el drop", "como entro al drop", "donde anuncian los drops",
+			"hay drop", "hay drops", "drop disponible", "drops disponibles"
+		],
 		"message": """🎁 **¿Cómo funcionan los Drops?**
 
 Los **Drops** son recompensas que se publican en el servidor de **Nexus Stock**.
 
-🔔 Cuando haya un Drop disponible, se anunciará en el canal correspondiente.
+🔔 Cuando haya un Drop disponible, se anunciará en **#drops**.
 
 🎟️ Si quieres reclamarlo, abre un ticket seleccionando **🎁 Reclamar Drop**.
 
@@ -181,7 +188,32 @@ Gracias por entender y respetar nuestra privacidad. 🤝"""
 			"cuando vuelven a tener", "habrá restock", "va a llegar stock", "cuando suben cuentas",
 			"cuando ponen más cuentas", "van a subir más", "cuándo habrá más cuentas", "cuanto cuestan las cuentas",
 			"a cuanto las tienes", "qué precio tienen", "cuánto vale una cuenta", "tienes alguna barata",
-			"hay ofertas", "qué cuentas están en venta", "puedo comprar una cuenta", "cómo compro"
+			"quería ver q cuentas tienes", "quería ver qué cuentas tienes",
+			"hay ofertas", "qué cuentas están en venta", "puedo comprar una cuenta", "cómo compro",
+			"te quedan", "t qdan", "q te queda", "q t queda", "q te qda", "q tienes",
+			"q tns", "q hay", "hay", "queda", "queda algo", "tienes", "tienes algo",
+			"tienes alguna", "tienes algunas", "tienes st", "hay st", "queda st",
+			"t queda algo", "t qda algo", "t quedan cuentas", "t qdan cuentas",
+			"t qdan accs", "q cuentas tienes", "tienes acc", "t quedan acc", "q acc tienes", "q acc quedan",
+			"q cuentas t quedan", "q tienes disp", "tienes disp",
+			"hay disp", "alguna disponible", "alguna disp", "tienes og", "t quedan og",
+			"t qdan og", "te quedan con correo og", "tienes con correo og", "hay con correo og",
+			"q tienes con og", "t quedan con gmail", "tienes con gmail", "hay con gmail",
+			"t quedan con correo", "tienes con correo", "q correo tienen",
+			"t quedan con correo g", "tienes con correo g", "tienes con mail",
+			"t quedan con mail", "hay cuentas con mail", "tienes nfa", "t qdan nfa",
+			"te queda alguna nfa", "tienes fa", "t qdan fa", "te quedan fa", "alguna fa",
+			"alguna nfa", "t qdan play", "tienes psn", "q psn tienes", "hay psn", "t qdan fort",
+			"tienes fort", "tienes fn", "hay fn", "q fort tienes", "tienes xbox", "tienes steam",
+			"tienes epic", "tienes minecraft", "tienes roblox", "hay cuentas de fort",
+			"hay cuentas de mine", "cuando restock", "cuando rst", "pa cuando restock",
+			"cuando subes", "cuando suben", "vas a subir", "subiras mas", "cuando llegan",
+			"cuando tendras mas", "no hay nada", "no tienes nada", "se acabo el stock",
+			"ya no quedan", "ya no tienes", "queda alguna", "queda algo disponible",
+			"me interesa una cuenta", "quiero una cuenta", "busco cuenta", "busco acc",
+			"tienes algo para vender", "q vendes", "q tienes en stock", "que hay pa mi",
+			"tienes cuenta con", "tienes cuentas nfa", "tienes cuenta fa",
+			"tienes cuenta headless", "tienes cuenta headless?"
 		],
 		"message": """📢 **¿BUSCAS CUENTAS DISPONIBLES?**
 
