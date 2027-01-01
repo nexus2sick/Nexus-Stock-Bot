@@ -1,0 +1,9 @@
+{
+  "name": "nexus-stock-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Discord bot for Nexus Stock",
+  "scripts": {
+    "start": "node server.js"
+  }
+}
